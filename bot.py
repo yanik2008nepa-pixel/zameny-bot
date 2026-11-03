@@ -231,6 +231,7 @@ def fix_data(d):
     d.setdefault("kb", {})  # user_id -> версия нижних кнопок, которую бот уже показал этому человеку
     d.setdefault("groups", {})  # chat_id (отрицательный) -> {"title", "type", "added_by"}: группы и каналы, куда шлём только замены
     d.setdefault("notified", {})
+    d.setdefault("notified_days", {})  # дата ISO -> {"sig", "text"}: какие файлы замен уже известны, по каждому дню отдельно
     d.setdefault("prefs", {})  # chat_id -> {"morning"/"time"/"last": расписание на день, "evening"/"etime"/"elast": расписание на завтра}
     d.setdefault("stats", {"users": {}, "days": {}})
     d.setdefault("banned", {})  # user_id -> {"name": ..., "until": время конца бана или 0 = навсегда}
@@ -806,8 +807,9 @@ def _norm(s):
     return s.lower().replace("ё", "е")
 
 
+BOX_CHARS = re.compile("[─━│┃┌┍┎┏┐┑┒┓└┕┖┗┘┙┚┛├┝┞┟┠┡┢┣┤┥┦┧┨┩┪┫┬┭┮┯┰┱┲┳┴┵┶┷┸┹┺┻┼┽┾┿╀╁╂╃╄╅╆╇╈╉╊╋═║╔╗╚╝╠╣╦╩╬_]+")
 ROOM_TOK = (r"(?:(?:ауд|каб|кабинет|к)\b\.?\s*)?"
-            r"(\d[\w\-/]*|спорт\.?\s?зал\w*|акт\.?\s?зал\w*|[а-яё]*зал\w*)")
+            r"(\d[\w\-/]*|спорт\.?\s?зал\w*|акт\.?\s?зал\w*|[а-яё]*зал\w*|конф[\-\s]?з\w*|библ\w*\.?)")
 _INIT = r"((?:\s+[А-ЯЁ]\.\s?(?:[А-ЯЁ]\.)?)?)"
 # формат 1: «Горбова Г.И. 402 (3-6)»: кабинет ПЕРЕД скобками с уроками
 NAME_ROOM = re.compile(rf"({_NAME}){_INIT}\s+{ROOM_TOK}\s*\(([^()]*)\)", re.I)
@@ -849,7 +851,10 @@ def parse_rooms(tails):
                         "lessons": lessons, "room": _room_text(room)})
 
     for ln in tails:
-        ln = ln.strip()
+        # линии границ таблицы («├────┼──┤», бывают между строками панели) - не текст: убираем, пустая строка не сбрасывает фамилию
+        ln = BOX_CHARS.sub(" ", ln).strip()
+        if not ln:
+            continue
         n_before = len(out)
         found = list(NAME_ROOM.finditer(ln))
         for m in found:
@@ -3030,8 +3035,36 @@ async def keepalive_job(context: ContextTypes.DEFAULT_TYPE):
     await asyncio.to_thread(_ping_self)
 
 
+WATCH_AHEAD = 2   # сколько ближайших учебных дней (без воскресений) проверяем на появление замен
+
+
+def watch_days(today: date) -> list:
+    """Дни, на которые ждём замены: завтра и следующие учебные дни. В пятницу вечером это суббота и понедельник:
+    замены на понедельник выкладывают уже в пятницу."""
+    out, d = [], today
+    while len(out) < WATCH_AHEAD:
+        d += timedelta(days=1)
+        if d.weekday() != 6:
+            out.append(d)
+    return out
+
+
+def _seen_for(day: date) -> dict:
+    s = DATA["notified_days"].get(day.isoformat())
+    if s is None and DATA["notified"].get("day") == day.isoformat():
+        s = DATA["notified"]   # запись старого формата
+    return s or {}
+
+
+def _remember(day: date, sig, text):
+    DATA["notified_days"][day.isoformat()] = {"sig": sig, "text": text}
+    DATA["notified"] = {"day": day.isoformat(), "sig": sig, "text": text}
+    for k in sorted(DATA["notified_days"])[:-8]:   # храним последние 8 дней
+        DATA["notified_days"].pop(k, None)
+
+
 async def watch_job(context: ContextTypes.DEFAULT_TYPE):
-    """Смотрит, не появился ли/не изменился ли файл на завтра.
+    """Смотрит, не появился ли/не изменился ли файл замен на ближайшие учебные дни (завтра, а в пятницу ещё и понедельник).
     Пн-сб с 8:00 до 16:00 - каждую минуту, в остальное время - раз в 5 минут."""
     global _last_check
     now = datetime.now(TZ)
@@ -3043,36 +3076,41 @@ async def watch_job(context: ContextTypes.DEFAULT_TYPE):
     on = DATA["broadcast"]["on"]
     if on and not DATA["subs"] and not DATA["groups"] and not non_subscribers() and not ADMIN_IDS:
         return
-    day = next_workday(datetime.now(TZ).date())
+    for day in watch_days(now.date()):
+        await _watch_day(context, day, on)
+
+
+async def _watch_day(context, day: date, on: bool):
     try:
         item = await asyncio.to_thread(find_pdf, day)
         if item is None:
             return
         sig = item.get("md5") or item.get("modified") or item["name"]
-        seen = DATA["notified"]
-        if seen.get("day") == day.isoformat() and seen.get("sig") == sig:
+        seen = _seen_for(day)
+        if seen.get("sig") == sig:
             return  # про этот файл уже писали
-        updated = seen.get("day") == day.isoformat()
+        updated = bool(seen)
         pdf = await asyncio.to_thread(download, item)  # PDF качаем один раз: и для текста, и для фото
         changes, info, _ = await asyncio.to_thread(analyze, pdf, day)
         text = build_message(day, changes, info)  # то же самое, что отдавал make_reply(day)
     except Exception:  # noqa: BLE001
-        log.exception("ошибка проверки Яндекс Диска")
+        log.exception("ошибка проверки замен на %s", day)
         return  # попробуем в следующий раз
     if not on:  # рассылка выключена: тихо запоминаем файл как «уже известный», ничего не шлём
-        DATA["notified"] = {"day": day.isoformat(), "sig": sig, "text": text}
+        _remember(day, sig, text)
         save_data()
         log.info("рассылка выключена: файл на %s записан без уведомлений", day)
         return
     if updated and seen.get("text") == text:
         # файл перезалили, но замены для группы те же: запоминаем новую версию и молчим
-        DATA["notified"] = {"day": day.isoformat(), "sig": sig, "text": text}
+        _remember(day, sig, text)
         save_data()
         log.info("файл на %s обновили, но замены не изменились - не рассылаю", day)
         return
-    DATA["notified"] = {"day": day.isoformat(), "sig": sig, "text": text}
+    _remember(day, sig, text)
     save_data()
-    head = "🔔 Замены обновили!" if updated else "🔔 Выложили замены на завтра!"
+    when = f"{day:%d.%m} ({DAYS[day.weekday()]})"
+    head = f"🔔 Замены на {when} обновили!" if updated else f"🔔 Выложили замены на {when}!"
     # Бот закрыт (включена проверка ключа): замены получают только люди с доступом и админы, группы и каналы не получают.
     # Бот открыт (доступ без ключей): замены идут всем подписчикам и ещё в группы и каналы.
     closed = DATA["access"]["required"]
@@ -3095,11 +3133,10 @@ async def watch_job(context: ContextTypes.DEFAULT_TYPE):
     await send_pairs_after_changes(context.bot, day, recipients)
 
 
-TOMORROW_INTRO = "Исходя из замен, завтра:"
 
 
 async def send_pairs_after_changes(bot, day, recipients=None):
-    """После рассылки замен: подписчикам в личку (не в группы и каналы) - «Исходя из замен, завтра:»
+    """После рассылки замен: подписчикам в личку (не в группы и каналы) - «Исходя из замен, ДАТА (день недели):»
     в одном сообщении с пометкой пары на этот день с учётом замен (первое сообщение рассылки - фото замен)."""
     ids = [c for c in (DATA["subs"] if recipients is None else recipients) if c > 0]
     if not ids:
@@ -3116,7 +3153,8 @@ async def send_pairs_after_changes(bot, day, recipients=None):
                 log.exception("не удалось собрать пары на %s после замен", day)
                 return
         try:
-            await bot.send_message(cid, (TOMORROW_INTRO + "\n\n" + cache[cmp_on])[:4000], reply_markup=KEYBOARD)
+            intro = f"Исходя из замен, {day:%d.%m.%Y} ({DAYS[day.weekday()]}):"
+            await bot.send_message(cid, (intro + "\n\n" + cache[cmp_on])[:4000], reply_markup=KEYBOARD)
         except (Forbidden, BadRequest):
             pass
         except Exception:  # noqa: BLE001
@@ -3641,13 +3679,13 @@ async def mykey_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def sync_notified():
     """Запоминает текущий файл на завтра как уже известный (без рассылки)."""
-    day = next_workday(datetime.now(TZ).date())
-    item = find_pdf(day)
-    if item is None:
-        return
-    sig = item.get("md5") or item.get("modified") or item["name"]
-    changes, info, _ = analyze(download(item), day)
-    DATA["notified"] = {"day": day.isoformat(), "sig": sig, "text": build_message(day, changes, info)}
+    for day in watch_days(datetime.now(TZ).date()):
+        item = find_pdf(day)
+        if item is None:
+            continue
+        sig = item.get("md5") or item.get("modified") or item["name"]
+        changes, info, _ = analyze(download(item), day)
+        _remember(day, sig, build_message(day, changes, info))
 
 
 async def set_broadcast(on: bool) -> str:
