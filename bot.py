@@ -31,9 +31,14 @@
   /roomtest [каб.]  - показать пример сообщения «кабинет на перемене» (только для ADMIN_IDS)
   /mykey            - свой статус доступа
 Группы и каналы: бота можно добавить в группу/канал - там он ничего не отвечает, только шлёт уведомления о заменах.
+  фото замен        - (только ADMIN_IDS) пришли боту фото листа замен: бот прочитает группу, покажет предпросмотр и по кнопке
+                      разошлёт фото + «Пары на дату». Без подписи - на завтра (в сб/вс - на понедельник); подпись «19.12», «пн», «сегодня» задаёт день.
+                      Нужна переменная ANTHROPIC_API_KEY (модель: VISION_MODEL, предпросмотр можно отключить: PHOTO_CONFIRM=0)
   debug             - как бот разобрал файл (для проверки)
 """
 import asyncio
+import base64
+import difflib
 import io
 import json
 import logging
@@ -228,6 +233,7 @@ def new_pref(morning: bool, hhmm: str = MORNING_DEFAULT, evening: bool = False, 
 def fix_data(d):
     """Добавляет недостающие поля и переносит старые форматы."""
     d.setdefault("subs", [])
+    d.setdefault("manual", {})  # дата ISO -> замены, разобранные с фото админа: {changes, info, rooms, photos, ts}
     d.setdefault("kb", {})  # user_id -> версия нижних кнопок, которую бот уже показал этому человеку
     d.setdefault("groups", {})  # chat_id (отрицательный) -> {"title", "type", "added_by"}: группы и каналы, куда шлём только замены
     d.setdefault("notified", {})
@@ -2095,11 +2101,11 @@ def merge_day(day: date, changes: dict, rooms=None):
     return items
 
 
-def make_schedule_reply(day: date, fun_on: bool = False, compare: bool = True) -> str:
-    item = find_pdf(day)
-    changes, info, rooms = {}, None, []
-    if item is not None:
-        changes, info, rooms = lessons_of(download(item))
+def make_schedule_reply(day: date, fun_on: bool = False, compare: bool = True, override=None) -> str:
+    if override is not None:  # предпросмотр замен, разобранных с фото (ещё не сохранены)
+        item, changes, info, rooms = {"name": "фото листа замен", "manual": True}, override["changes"], override["info"], override["rooms"]
+    else:
+        item, changes, info, rooms = day_data(day)
     lines = []
     items = merge_day(day, changes, rooms)
     for nums, text, was in items:
@@ -2126,6 +2132,8 @@ def make_schedule_reply(day: date, fun_on: bool = False, compare: bool = True) -
         body += "\n\n" + random.choice([
             "Замен нет, всё по расписанию.", "Замен нет — живём по плану 👌",
             "Всё по расписанию, сюрпризов нет.", "Замен нет. Редкая удача, пользуйся 😄"])
+    if item is not None and item.get("manual"):
+        body += "\n\n📸 Замены разобраны по фото листа."
     if info or day.weekday() == 3:  # в четверг информационный час есть всегда
         body += "\n\n🕐 Информационный час" + (
             f" ({INFO_HOUR_THU[0].lstrip('0')}–{INFO_HOUR_THU[1].lstrip('0')})"
@@ -2174,7 +2182,7 @@ async def check_changes(update: Update, context: ContextTypes.DEFAULT_TYPE):
         log.exception("ошибка проверки")
         await update.message.reply_text("Не удалось проверить Яндекс Диск. Попробуйте позже.", reply_markup=KEYBOARD)
         return
-    if item is None:
+    if item is None and manual_changes(day) is None:
         text = f"❌ Замен на {title} пока нет.\n\n" + fun("notposted_check", day)
     else:
         text = f"✅ Замены на {title} уже выложены. Нажмите «⚡ Быстро» → «Замены», чтобы посмотреть.\n\n" + fun("posted", day)
@@ -2830,7 +2838,7 @@ async def unsubscribe_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(SUB_OFF, reply_markup=KEYBOARD)
 
 
-async def broadcast(bot, text: str, ids=None, imgs=None, parse_mode=None):
+async def broadcast(bot, text: str, ids=None, imgs=None, parse_mode=None, caption=None):
     """Рассылка: по умолчанию тем, у кого включены замены; можно передать свой список id.
     imgs - JPEG-страницы файла замен: если есть, фото уходит следом, ниже текста.
     Если text пустой (None или ""), отправляются только фото, без текста."""
@@ -2848,7 +2856,7 @@ async def broadcast(bot, text: str, ids=None, imgs=None, parse_mode=None):
                 continue
         if imgs:  # если есть текст, он уже доставлен; если фото не ушло, подписчика не отключаем
             try:
-                await _send_photos(bot, cid, imgs)
+                await _send_photos(bot, cid, imgs, caption)
             except (Forbidden, BadRequest) as e:
                 if not text:  # режим «только фото»: так мы узнаём, что бота заблокировали
                     set_sub(cid, False)
@@ -2966,7 +2974,10 @@ async def _send_photos(bot, cid, imgs, caption=None):
 
 
 def make_photos(day: date):
-    """Фото файла замен на день: список JPEG или None, если файла ещё нет."""
+    """Фото файла замен на день: список JPEG (или file_id фото админа) или None, если замен ещё нет."""
+    m = DATA["manual"].get(day.isoformat())
+    if m and m.get("photos"):
+        return list(m["photos"])
     item = find_pdf(day)
     if item is None:
         return None
@@ -3089,6 +3100,8 @@ async def _watch_day(context, day: date, on: bool):
         seen = _seen_for(day)
         if seen.get("sig") == sig:
             return  # про этот файл уже писали
+        if DATA["manual"].pop(day.isoformat(), None) is not None:  # выложили PDF: он главнее замен с фото
+            save_data()
         updated = bool(seen)
         pdf = await asyncio.to_thread(download, item)  # PDF качаем один раз: и для текста, и для фото
         changes, info, _ = await asyncio.to_thread(analyze, pdf, day)
@@ -4278,10 +4291,7 @@ async def rooms_job(context: ContextTypes.DEFAULT_TYPE):
         return
     _rooms_done["keys"].update(todo)  # отмечаем заранее: не высылаем дважды
     try:
-        item = await asyncio.to_thread(find_pdf, day)
-        changes, rooms = {}, []
-        if item is not None:
-            changes, _, rooms = await asyncio.to_thread(lambda: lessons_of(download(item)))
+        _, changes, _, rooms = await asyncio.to_thread(day_data, day)
     except Exception:  # noqa: BLE001
         log.exception("кабинет на перемене: не удалось прочитать файл замен, считаю по расписанию")
         changes, rooms = {}, []  # постоянные кабинеты и расписание всё равно известны
@@ -4309,11 +4319,10 @@ async def roomcheck_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
              f"доступ у тебя: {'есть' if has_access(uid) else 'НЕТ'}"]
     changes, rooms = {}, []
     try:
-        item = await asyncio.to_thread(find_pdf, day)
+        item, changes, _, rooms = await asyncio.to_thread(day_data, day)
         if item is None:
             lines.append("Файл замен на этот день: не найден (считаю по расписанию и постоянным кабинетам)")
         else:
-            changes, _, rooms = await asyncio.to_thread(lambda: lessons_of(download(item)))
             lines.append(f"Файл замен: {item.get('name', '?')}, кабинетов в боковой панели: {len(rooms)}")
     except Exception as e:  # noqa: BLE001
         lines.append(f"Файл замен не прочитался: {e!r}")
@@ -4341,10 +4350,7 @@ def _where(subj, room):
 
 def _rooms_prep(day):
     """Данные дня: файл замен, замены, инфо-час, кабинеты панели, уроки (slots), живые уроки, звонки, число уроков."""
-    item = find_pdf(day)
-    changes, info, rooms = {}, None, []
-    if item is not None:
-        changes, info, rooms = lessons_of(download(item))
+    item, changes, info, rooms = day_data(day)
     b = bells_for(day)
     base = SCHEDULE.get(day.weekday(), [])
     last = max([len(base)] + list(changes))
@@ -4569,6 +4575,327 @@ async def roomtest_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                     parse_mode="HTML")
 
 
+# ---------- Замены по фото (только админ) ----------
+# Админ присылает боту фото листа с заменами (одно или альбом одного дня, можно «файлом» для лучшего качества).
+# Бот читает блок группы через Claude Vision (нужна переменная ANTHROPIC_API_KEY), сравнивает с SCHEDULE
+# на нужный день недели и показывает предпросмотр. По кнопке «Разослать»: подписчикам уходят фото и «Пары на дату»
+# (в группы и каналы фото не идёт), а расписание на день/на завтра и кнопки бота дальше берут замены из этих данных.
+# Дата: без подписи - завтра (в субботу и воскресенье - понедельник); с подписью «19.12», «пн», «сегодня» - как указано.
+
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+VISION_MODEL = os.environ.get("VISION_MODEL", "claude-sonnet-5-5").strip()   # для самых плохих фото можно claude-opus-5-5
+PHOTO_CONFIRM = os.environ.get("PHOTO_CONFIRM", "1").lower() not in ("0", "false", "off", "no")  # 0 - рассылать сразу, без предпросмотра
+PHOTO_LIMIT = 6        # сколько фото из альбома читаем
+ALBUM_WAIT = 2.5       # сколько секунд ждём остальные фото альбома
+
+# Как сокращения на бумажном листе записаны в SCHEDULE (чтобы бот понял, что пара не поменялась).
+SUBJECT_ALIASES = {
+    "Эл.техника": "Электронная техника",
+    "ЦиМТ": "Цифр.и микропр.техника",
+    "ЗНиТ от ЧС": "Защ нас. и терр от ЧС",
+    "ФКиЗ": "Физ.культ. и здоровье",
+    "Дел.коммуник.": "Деловые коммуникации",
+    "Осн.теор.надеж": "Осн.теории надежности",
+    "Осн.автоматики": "Основы автоматики",
+}
+_CANON = {_subj_key(s): s for _day in SCHEDULE.values() for s in _day if s}
+_CANON.update({_subj_key(k): v for k, v in SUBJECT_ALIASES.items()})
+
+
+def canon_subject(raw) -> str:
+    """Название с листа -> как в SCHEDULE (по списку сокращений, затем по похожести); неизвестное остаётся как есть."""
+    raw = " ".join(str(raw).split())
+    k = _subj_key(raw)
+    if not k:
+        return ""
+    if k in _CANON:
+        return _CANON[k]
+    close = difflib.get_close_matches(k, list(_CANON), n=1, cutoff=0.8)
+    return _CANON[close[0]] if close else raw
+
+
+PHOTO_PROMPT = """Это фото бумажного листа «Замены» колледжа (одна страница или несколько страниц одного дня подряд).
+Таблица: 1-я колонка — номер группы (три цифры), 2-я — номера уроков, дальше слева направо: НОВЫЙ предмет (замена), узкая колонка аудитории (обычно пустая), преподаватель замены, а потом предмет «по расписанию» и его преподаватель. Правые колонки «по расписанию» часто обрезаны или плохо видны — ИГНОРИРУЙ их.
+
+Найди блок группы «{group}» (внимательно: не 123, не 125, не 224 и т.п.) и перепиши ТОЛЬКО левую часть: новый предмет и преподавателя замены для каждого номера урока этой группы. Ничего не придумывай и не расшифровывай сокращения — переписывай как напечатано.
+Правила:
+• Знак «√» означает «как выше» — игнорируй его.
+• «Урок снят» — урок отменён (cancelled = true, subjects = ["Урок снят"]).
+• У одного урока может быть несколько строк (подгруппы): перечисли все предметы и всех преподавателей этого урока сверху вниз.
+• Номер урока напечатан напротив первой строки урока; строки без номера относятся к ближайшему номеру выше.
+• Если страницы перекрываются, не дублируй уроки.
+• Если на листе (обычно справа от таблицы) виден список преподавателей с кабинетами и уроками, например «Окулич А.М. 218 (1-4)», перепиши его в side_rooms, иначе оставь пустым.
+• Если на листе напечатана дата замен, укажи её в date_on_sheet (ДД.ММ.ГГГГ), иначе null.
+• Если блока группы «{group}» на фото нет, верни group_found = false и lessons = [].
+
+Ответь ТОЛЬКО JSON, без пояснений и без обрамления ```:
+{"group_found": true, "date_on_sheet": null,
+ "lessons": [{"n": 1, "subjects": ["УиСПИ"], "teachers": ["Окулич А.М."], "rooms": [], "cancelled": false},
+             {"n": 7, "subjects": ["Урок снят"], "teachers": [], "rooms": [], "cancelled": true}],
+ "side_rooms": [{"teacher": "Окулич А.М.", "lessons": "1-4", "room": "218"}],
+ "notes": "что было неразборчиво или сомнительно (или пустая строка)"}"""
+
+
+def prep_image(raw: bytes) -> bytes:
+    """Фото -> JPEG до 2000 px по большей стороне (с учётом поворота из EXIF)."""
+    from PIL import Image, ImageOps
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+    if max(img.size) > 2000:
+        k = 2000 / max(img.size)
+        img = img.resize((int(img.width * k), int(img.height * k)))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+def vision_read(images: list) -> dict:
+    """Отправляет фото в Claude и возвращает разобранный JSON с уроками группы."""
+    if not ANTHROPIC_API_KEY:
+        raise RuntimeError("не задана переменная ANTHROPIC_API_KEY (добавь её в Render → Environment)")
+    content = []
+    for i, b in enumerate(images, 1):
+        content.append({"type": "text", "text": f"Фото {i} из {len(images)}:"})
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                    "data": base64.b64encode(b).decode()}})
+    content.append({"type": "text", "text": PHOTO_PROMPT.replace("{group}", GROUP_CODE)})
+    r = requests.post("https://api.anthropic.com/v1/messages",
+                      headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01",
+                               "content-type": "application/json"},
+                      json={"model": VISION_MODEL, "max_tokens": 3000,
+                            "messages": [{"role": "user", "content": content}]}, timeout=120)
+    if r.status_code != 200:
+        raise RuntimeError(f"Claude API ответил {r.status_code}: {r.text[:200]}")
+    text = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+    a, b = text.find("{"), text.rfind("}")
+    if a < 0 or b <= a:
+        raise ValueError("модель вернула не JSON: " + text[:200])
+    return json.loads(text[a:b + 1])
+
+
+def build_manual(data: dict, day: date) -> dict:
+    """Ответ модели -> замены в том же виде, что даёт разбор PDF: {урок: {ns, nt, na, os, ot, oa}}.
+    «Было» берём из SCHEDULE на этот день недели: так замену видно, даже если правые колонки на фото не читаются."""
+    base = SCHEDULE.get(day.weekday(), [])
+    changes = {}
+    for it in data.get("lessons") or []:
+        try:
+            n = int(it.get("n"))
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= n <= 12:
+            continue
+        plan = base[n - 1] if n <= len(base) else ""
+        subj = [str(s) for s in (it.get("subjects") or []) if str(s).strip()]
+        teach = uniq([" ".join(str(t).split()) for t in (it.get("teachers") or [])])
+        auds = uniq([str(a).strip() for a in (it.get("rooms") or [])])
+        if it.get("cancelled") or any(re.match(r"\s*урок\s+снят", s, re.I) for s in subj):
+            ns, nt, na = ["Урок снят"], [], []
+        else:
+            ns, nt, na = uniq([canon_subject(s) for s in subj]), teach, auds
+        if not ns:
+            continue
+        if ns == [plan]:  # пара как по расписанию (в листе только уточнён преподаватель/кабинет)
+            changes[n] = {"ns": ns, "nt": nt, "na": na, "os": [plan], "ot": nt, "oa": na}
+        else:
+            changes[n] = {"ns": ns, "nt": nt, "na": na, "os": [plan] if plan else [], "ot": [], "oa": []}
+    rooms = []
+    for r in data.get("side_rooms") or []:
+        t, room = " ".join(str(r.get("teacher", "")).split()), str(r.get("room", "")).strip()
+        lessons = _lesson_set(str(r.get("lessons", "")))
+        if not (t and room and lessons):
+            continue
+        parts = t.split(None, 1)
+        rooms.append({"name": _norm(parts[0]), "init": re.sub(r"[^а-яё]", "", _norm(parts[1])) if len(parts) > 1 else "",
+                      "disp": t, "lessons": lessons, "room": room})
+    return {"changes": changes, "info": None, "rooms": rooms}
+
+
+def _man_store(man: dict) -> dict:
+    return {"changes": {str(n): d for n, d in man["changes"].items()}, "info": man["info"],
+            "rooms": [{**r, "lessons": sorted(r["lessons"])} for r in man["rooms"]]}
+
+
+def manual_changes(day: date):
+    """Замены на день, разобранные с фото админа, или None."""
+    m = DATA["manual"].get(day.isoformat())
+    if not m:
+        return None
+    return {"changes": {int(k): v for k, v in m["changes"].items()}, "info": m.get("info"),
+            "rooms": [{**r, "lessons": set(r["lessons"])} for r in m.get("rooms", [])]}
+
+
+def day_data(day: date):
+    """(источник | None, замены по урокам, инфо-час, кабинеты панели). Сначала фото админа, потом PDF.
+    Источник с фото - {"manual": True}, поэтому проверки «item is None» работают как раньше."""
+    man = manual_changes(day)
+    if man is not None:
+        return {"name": "фото листа замен", "manual": True}, man["changes"], man["info"], man["rooms"]
+    item = find_pdf(day)
+    if item is None:
+        return None, {}, None, []
+    changes, info, rooms = lessons_of(download(item))
+    return item, changes, info, rooms
+
+
+def reading_text(man: dict, day: date) -> str:
+    """Что бот прочитал с фото (по урокам) и что из этого меняется по сравнению с расписанием."""
+    rows = []
+    for n in sorted(man["changes"]):
+        d = man["changes"][n]
+        rows.append(f"• Урок {n}: {fmt(d['ns'], d['nt'], d['na'])}")
+    diff = lessons_to_lines(man["changes"], man["rooms"], day)
+    return ("👁 Прочитано с фото (группа " + GROUP_NAME + "):\n" + ("\n".join(rows) or "• уроков группы на фото нет")
+            + "\n\n🔄 Что меняется по сравнению с расписанием:\n" + ("\n".join(diff) or "• ничего, всё по расписанию"))
+
+
+_albums = {}    # id альбома -> {files, caption, chat}
+_pending = {}   # токен кнопок -> разобранные замены, ждущие подтверждения
+
+
+async def admin_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Фото (или картинка файлом) от админа: собираем альбом и разбираем замены. От остальных - игнор, как раньше."""
+    msg, user = update.effective_message, update.effective_user
+    if not msg or not user or user.id not in ADMIN_IDS:
+        return
+    if msg.photo:
+        fid = msg.photo[-1].file_id
+    elif msg.document and (msg.document.mime_type or "").startswith("image/"):
+        fid = msg.document.file_id
+    else:
+        return
+    key = msg.media_group_id or f"s{msg.message_id}"
+    a = _albums.setdefault(key, {"files": [], "caption": "", "chat": msg.chat_id})
+    a["files"].append((msg.message_id, fid))
+    a["caption"] = a["caption"] or (msg.caption or "")
+    if not msg.media_group_id or not context.job_queue:
+        await process_album(context.bot, key)
+        return
+    for j in context.job_queue.get_jobs_by_name("album" + key):  # пришло ещё фото альбома: ждём заново
+        j.schedule_removal()
+    context.job_queue.run_once(album_job, ALBUM_WAIT, data=key, name="album" + key)
+
+
+async def album_job(context: ContextTypes.DEFAULT_TYPE):
+    await process_album(context.bot, context.job.data)
+
+
+async def process_album(bot, key: str):
+    a = _albums.pop(key, None)
+    if not a:
+        return
+    chat = a["chat"]
+    files = [f for _, f in sorted(a["files"])][:PHOTO_LIMIT]
+    today = datetime.now(TZ).date()
+    day, err = parse_day(a["caption"], today)
+    if err:
+        await _safe_send(bot, chat, err.replace("Пары", "Фото замен"))
+        return
+    day = day or next_workday(today)  # без подписи: завтра, а если завтра воскресенье - понедельник
+    if day.weekday() == 6:
+        await _safe_send(bot, chat, "В воскресенье занятий нет 😌 Укажи дату в подписи к фото, например «19.12».")
+        return
+    when = f"{day:%d.%m.%Y} ({DAYS[day.weekday()]})"
+    status = await bot.send_message(chat, f"⏳ Читаю фото ({len(files)} шт.), замены на {when}…")
+    try:
+        imgs = []
+        for fid in files:
+            raw = bytes(await (await bot.get_file(fid)).download_as_bytearray())
+            imgs.append(await asyncio.to_thread(prep_image, raw))
+        data = await asyncio.to_thread(vision_read, imgs)
+        man = await asyncio.to_thread(build_manual, data, day)
+        preview = await asyncio.to_thread(make_schedule_reply, day, False, True, man)
+    except Exception as e:  # noqa: BLE001
+        log.exception("не удалось разобрать фото замен")
+        try:
+            await status.edit_text(f"❌ Не получилось разобрать фото: {e}"[:3900])
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    warn = []
+    if not data.get("group_found"):
+        warn.append(f"⚠️ Группу {GROUP_CODE} на фото не нашёл. Если подтвердишь, у группы будут пары по расписанию без замен. "
+                    "Проверь, что на фото страница с этой группой.")
+    sheet = str(data.get("date_on_sheet") or "")
+    m = re.search(r"(\d{1,2})\.(\d{1,2})", sheet)
+    if m and (int(m[1]), int(m[2])) != (day.day, day.month):
+        warn.append(f"⚠️ На листе дата {sheet}, а я считаю на {day:%d.%m}. Если дата неверная, пришли фото снова с датой в подписи.")
+    if data.get("notes"):
+        warn.append("📝 " + str(data["notes"])[:300])
+    p = {"day": day, "man": man, "photos": [f for f in files], "t": time.time()}
+    if not PHOTO_CONFIRM:
+        n = await publish_manual(bot, p, True)
+        await status.edit_text((f"✅ Разослано ({n} чел.).\n\n" + preview)[:3900])
+        return
+    token = secrets.token_hex(4)
+    for k in [k for k, v in _pending.items() if time.time() - v["t"] > 3600]:
+        _pending.pop(k, None)
+    _pending[token] = p
+    B = InlineKeyboardButton
+    kb = InlineKeyboardMarkup([[B("📤 Рассылка", callback_data=f"ph:s:{token}")],
+                               [B("❌ Отмена", callback_data=f"ph:x:{token}")]])
+    text = (f"📸 Как я вижу замены на {when}\n\n" + reading_text(man, day) + "\n\n"
+            + ("\n".join(warn) + "\n\n" if warn else "") + "— — —\n" + preview)
+    text += ("\n\nПока не нажмёшь «Рассылка», ничего не сохраняется и не отправляется. "
+             "Рассылка: фото и «Пары на дату» получат те, у кого включены уведомления о заменах, остальным придёт короткое "
+             "«Есть замены». В группы и каналы ничего не уходит.")
+    await status.edit_text(text[:3900], reply_markup=kb)
+
+
+async def publish_manual(bot, p: dict, send: bool) -> int:
+    """Сохраняет замены с фото на день и (если send) рассылает: фото, затем «Пары на дату»; тем, у кого уведомления
+    о заменах выключены, - короткое «Есть замены». В группы и каналы ничего не уходит. Возвращает число получателей."""
+    day = p["day"]
+    DATA["manual"][day.isoformat()] = {**_man_store(p["man"]), "photos": p["photos"], "ts": int(time.time())}
+    for k in sorted(DATA["manual"])[:-8]:
+        DATA["manual"].pop(k, None)
+    save_data()
+    if not send:
+        return 0
+    closed = DATA["access"]["required"]
+    recipients = sorted(set(DATA["subs"]) | ADMIN_IDS) if closed else None  # так же, как при рассылке PDF
+    caption = f"📅 Замены на {day:%d.%m.%Y} ({DAYS[day.weekday()]}) — группа {GROUP_NAME}"
+    await broadcast(bot, None, ids=recipients, imgs=p["photos"], caption=caption)
+    await broadcast_hint(bot)
+    await send_pairs_after_changes(bot, day, recipients)
+    return len([c for c in (DATA["subs"] if recipients is None else recipients) if c > 0])
+
+
+async def photo_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    if q.from_user.id not in ADMIN_IDS:
+        await q.answer("Только для админа", show_alert=True)
+        return
+    try:
+        _, act, token = q.data.split(":", 2)
+    except ValueError:
+        await q.answer()
+        return
+    p = _pending.pop(token, None)
+    if p is None:
+        await q.answer("Устарело (бот перезапускался или прошёл час). Пришли фото заново.", show_alert=True)
+        return
+    await q.answer()
+    if act == "x":
+        await _edit(q, "❌ Отменено: ничего не сохранено и не отправлено.", None)
+        return
+    send = True
+    await _edit(q, "⏳ Отправляю…", None)
+    try:
+        n = await publish_manual(context.bot, p, send)
+    except Exception as e:  # noqa: BLE001
+        log.exception("не удалось отправить замены по фото")
+        await _edit(q, f"❌ Ошибка при отправке: {e}"[:3900], None)
+        return
+    day = p["day"]
+    if send:
+        text = (f"✅ Разослано на {day:%d.%m.%Y} ({DAYS[day.weekday()]}): фото и «Пары на дату» — {n} чел. "
+                "Вечернее и утреннее расписание тоже возьмут эти замены.")
+    else:
+        text = (f"💾 Сохранено на {day:%d.%m.%Y} ({DAYS[day.weekday()]}), без рассылки. "
+                "Кнопки «Пары» и «Замены» и расписание по времени уже используют эти замены.")
+    await _edit(q, text, None)
+
+
 def main():
     asyncio.set_event_loop(asyncio.new_event_loop())  # нужно для Python 3.14
     if not ADMIN_IDS:
@@ -4608,6 +4935,8 @@ def main():
     app.add_handler(CommandHandler("groups", groups_cmd))
     app.add_handler(CommandHandler("testgroups", testgroups_cmd))
     app.add_handler(MessageHandler(filters.Document.ALL & filters.CaptionRegex(r"(?i)^/restore"), restore_cmd))
+    app.add_handler(MessageHandler((filters.PHOTO | filters.Document.IMAGE) & filters.ChatType.PRIVATE, admin_photo))  # фото замен от админа
+    app.add_handler(CallbackQueryHandler(photo_cb, pattern=r"^ph:"))
     app.add_handler(CallbackQueryHandler(admin_cb, pattern=r"^adm:"))
     app.add_handler(CallbackQueryHandler(notif_cb, pattern=r"^ntf:"))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.ALL, kb_sync), group=1)  # обновить нижние кнопки, если они старые
