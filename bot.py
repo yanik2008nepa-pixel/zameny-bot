@@ -33,7 +33,8 @@
 Группы и каналы: бота можно добавить в группу/канал - там он ничего не отвечает, только шлёт уведомления о заменах.
   фото замен        - (только ADMIN_IDS) пришли боту фото листа замен: бот прочитает группу, покажет предпросмотр и по кнопке
                       разошлёт фото + «Пары на дату». Без подписи - на завтра (в сб/вс - на понедельник); подпись «19.12», «пн», «сегодня» задаёт день.
-                      Нужна переменная ANTHROPIC_API_KEY (модель: VISION_MODEL, предпросмотр можно отключить: PHOTO_CONFIRM=0)
+                      Нужен ключ: GEMINI_API_KEY (бесплатно, aistudio.google.com) и/или ANTHROPIC_API_KEY; VISION_PROVIDER=auto|gemini|claude;
+                      модели: GEMINI_MODEL, VISION_MODEL; предпросмотр можно отключить: PHOTO_CONFIRM=0
   debug             - как бот разобрал файл (для проверки)
 """
 import asyncio
@@ -4584,6 +4585,11 @@ async def roomtest_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 VISION_MODEL = os.environ.get("VISION_MODEL", "claude-sonnet-5-5").strip()   # для самых плохих фото можно claude-opus-5-5
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()   # бесплатный ключ: aistudio.google.com
+# Модели Gemini пробуем по очереди (названия у Google часто меняются; если одной нет или кончился лимит - берём следующую).
+GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-3.8-flash", "gemini-3.6-flash",
+                             "gemini-3.1-flash-lite", "gemini-2.5-flash"] if m]
+VISION_PROVIDER = os.environ.get("VISION_PROVIDER", "auto").strip().lower()   # auto (сначала Gemini, потом Claude) | gemini | claude
 PHOTO_CONFIRM = os.environ.get("PHOTO_CONFIRM", "1").lower() not in ("0", "false", "off", "no")  # 0 - рассылать сразу, без предпросмотра
 PHOTO_LIMIT = 6        # сколько фото из альбома читаем
 ALBUM_WAIT = 2.5       # сколько секунд ждём остальные фото альбома
@@ -4648,7 +4654,60 @@ def prep_image(raw: bytes) -> bytes:
     return buf.getvalue()
 
 
+def _parse_reply_json(text: str) -> dict:
+    a, b = text.find("{"), text.rfind("}")
+    if a < 0 or b <= a:
+        raise ValueError("модель вернула не JSON: " + text[:200])
+    return json.loads(text[a:b + 1])
+
+
+def vision_gemini(images: list) -> dict:
+    """Фото -> Gemini (бесплатный ключ из Google AI Studio). Перебирает модели из GEMINI_MODELS."""
+    parts = []
+    for i, b in enumerate(images, 1):
+        parts.append({"text": f"Фото {i} из {len(images)}:"})
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(b).decode()}})
+    parts.append({"text": PHOTO_PROMPT.replace("{group}", GROUP_CODE)})
+    errors = []
+    for model in GEMINI_MODELS:
+        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                          headers={"x-goog-api-key": GEMINI_API_KEY, "content-type": "application/json"},
+                          json={"contents": [{"parts": parts}],
+                                "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}},
+                          timeout=120)
+        if r.status_code == 200:
+            cand = (r.json().get("candidates") or [{}])[0]
+            text = "".join(x.get("text", "") for x in (cand.get("content") or {}).get("parts", []))
+            try:
+                data = _parse_reply_json(text)
+            except ValueError as e:
+                errors.append(f"{model}: {e}")
+                continue
+            data["_by"] = f"Gemini {model}"
+            return data
+        errors.append(f"{model}: {r.status_code} {r.text[:150]}")
+        if r.status_code in (401, 403) or "API key" in r.text:  # проблема с ключом: другие модели не помогут
+            break
+    raise RuntimeError("Gemini не прочитал фото: " + "; ".join(errors))
+
+
 def vision_read(images: list) -> dict:
+    """Читает фото тем провайдером, у которого есть ключ: auto - сначала Gemini (бесплатно), при ошибке Claude."""
+    order = {"gemini": ["gemini"], "claude": ["claude"]}.get(VISION_PROVIDER, ["gemini", "claude"])
+    errors = []
+    for name in order:
+        if not (GEMINI_API_KEY if name == "gemini" else ANTHROPIC_API_KEY):
+            continue
+        try:
+            return vision_gemini(images) if name == "gemini" else vision_claude(images)
+        except Exception as e:  # noqa: BLE001
+            log.warning("чтение фото через %s не удалось: %s", name, e)
+            errors.append(str(e))
+    raise RuntimeError(" | ".join(errors) or "не задан ключ: добавь GEMINI_API_KEY (бесплатно, aistudio.google.com) "
+                                              "или ANTHROPIC_API_KEY в Render → Environment")
+
+
+def vision_claude(images: list) -> dict:
     """Отправляет фото в Claude и возвращает разобранный JSON с уроками группы."""
     if not ANTHROPIC_API_KEY:
         raise RuntimeError("не задана переменная ANTHROPIC_API_KEY (добавь её в Render → Environment)")
@@ -4666,10 +4725,9 @@ def vision_read(images: list) -> dict:
     if r.status_code != 200:
         raise RuntimeError(f"Claude API ответил {r.status_code}: {r.text[:200]}")
     text = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
-    a, b = text.find("{"), text.rfind("}")
-    if a < 0 or b <= a:
-        raise ValueError("модель вернула не JSON: " + text[:200])
-    return json.loads(text[a:b + 1])
+    data = _parse_reply_json(text)
+    data["_by"] = f"Claude {VISION_MODEL}"
+    return data
 
 
 def build_manual(data: dict, day: date) -> dict:
@@ -4833,7 +4891,8 @@ async def process_album(bot, key: str):
     B = InlineKeyboardButton
     kb = InlineKeyboardMarkup([[B("📤 Рассылка", callback_data=f"ph:s:{token}")],
                                [B("❌ Отмена", callback_data=f"ph:x:{token}")]])
-    text = (f"📸 Как я вижу замены на {when}\n\n" + reading_text(man, day) + "\n\n"
+    text = (f"📸 Как я вижу замены на {when}\n" + (f"🤖 Читал: {data['_by']}\n" if data.get("_by") else "") + "\n"
+            + reading_text(man, day) + "\n\n"
             + ("\n".join(warn) + "\n\n" if warn else "") + "— — —\n" + preview)
     text += ("\n\nПока не нажмёшь «Рассылка», ничего не сохраняется и не отправляется. "
              "Рассылка: фото и «Пары на дату» получат те, у кого включены уведомления о заменах, остальным придёт короткое "
