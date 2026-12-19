@@ -74,6 +74,11 @@ try:  # шахматы и шашки (мини-приложение): нужны
 except ImportError as _chess_err:  # без них бот работает как раньше, только без шахмат
     CHESS_IMPORT_ERROR = str(_chess_err)
 
+try:  # Plants vs Zombies - отдельный необязательный модуль: без него шахматы и всё остальное работают как раньше
+    import pvz_web
+except ImportError:
+    pvz_web = None
+
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DISK_URL = os.environ.get("DISK_URL", "https://disk.yandex.by/d/mfUQ5pAX_ScALw")
 SITE_URL = os.environ.get("SITE_URL", "https://kso.minsk.edu.by/ru/main.aspx?guid=1321").strip()  # сайт колледжа, раздел «Замены»; пусто = не использовать
@@ -253,6 +258,7 @@ def fix_data(d):
     d.setdefault("banned", {})  # user_id -> {"name": ..., "until": время конца бана или 0 = навсегда}
     d.setdefault("extra_urls", [])  # ссылки на файлы/папки Google Диска, добавленные админом командой /setfile
     d.setdefault("rooms_off", {"day": ""})  # админ выключил «кабинет на перемене» до 00:00 этого дня
+    d.setdefault("pvz", {})  # user_id -> снимок сохранений Plants vs Zombies {app, files, ts, prev}
     d.setdefault("broadcast", {"on": False})  # рассылка замен (личка + группы): выключена, пока админ не включит
     acc = d.setdefault("access", {})
     acc.setdefault("required", ACCESS_REQUIRED)  # нужен ли ключ доступа
@@ -4974,6 +4980,12 @@ async def photo_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # Страница chess_app.html и API живут на том же сервере, что и вебхук (см. serve_with_chess).
 
 CHESS_URL = os.environ.get("CHESS_URL", "").strip()  # если страницу хостите не на Render, а, например, на GitHub Pages
+try:  # Plants vs Zombies: папка pvz рядом с bot.py или файл pvz_data.py (распаковывается сам)
+    PVZ_DIR = None if (CHESS_IMPORT_ERROR or pvz_web is None) else pvz_web.prepare_site(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pvz"),
+                                                                   os.path.join(__import__("tempfile").gettempdir(), "pvz_site"))
+except Exception:  # noqa: BLE001
+    log.exception("не удалось подготовить файлы Plants vs Zombies")
+    PVZ_DIR = None
 CHESS_FILE = os.environ.get("CHESS_FILE", "").strip() or os.path.join(os.path.dirname(os.path.abspath(DATA_FILE)), "chess_games.json")
 
 
@@ -5002,8 +5014,24 @@ def chess_open_markup(game_id: str = "") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton(label, web_app=WebAppInfo(url=chess_url(game_id)))]])
 
 
+def pvz_url() -> str:
+    ext = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    return ext + "/pvz/" if ext and PVZ_DIR else ""
+
+
 def chess_menu_row() -> list:
-    return [[InlineKeyboardButton("♟ Шахматы и шашки", web_app=WebAppInfo(url=chess_url()))]] if chess_base_url() else []
+    rows = [[InlineKeyboardButton("♟ Шахматы и шашки", web_app=WebAppInfo(url=chess_url()))]] if chess_base_url() else []
+    if pvz_url():
+        rows.append([InlineKeyboardButton("🧟 Plants vs Zombies", web_app=WebAppInfo(url=pvz_url()))])
+    return rows
+
+
+async def pvz_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not pvz_url():
+        await update.message.reply_text("🧟 Plants vs Zombies пока не подключена.")
+        return
+    await update.message.reply_text("🧟 Plants vs Zombies. Прогресс сохраняется на сервере. Нажми кнопку ниже.",
+                                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🧟 Играть", web_app=WebAppInfo(url=pvz_url()))]]))
 
 
 async def chess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5055,10 +5083,19 @@ async def serve_with_chess(app):
 
     chess = chess_web.ChessService(BOT_TOKEN, check_access=access_check, notify=notify, path=CHESS_FILE,
                                    dev=os.environ.get("CHESS_DEV", "").lower() in ("1", "true", "on", "yes"))
-    web_app = aio_web.Application(client_max_size=1024 * 1024)
+    web_app = aio_web.Application(client_max_size=2 * 1024 * 1024)
     web_app.router.add_post("/" + BOT_TOKEN, telegram_webhook)
     web_app.router.add_get("/", root)
     chess_web.register(web_app, chess, os.path.join(os.path.dirname(os.path.abspath(__file__)), "chess_app.html"))
+    if PVZ_DIR:
+        def pvz_load(uid):
+            return DATA["pvz"].get(str(uid))
+
+        def pvz_store(uid, snap):
+            DATA["pvz"][str(uid)] = snap
+            save_data()      # попадает и в резервную копию на Gist, как остальные данные бота
+
+        pvz_web.register(web_app, chess, PVZ_DIR, pvz_load, pvz_store)
 
     runner = None
     async with app:
@@ -5098,6 +5135,7 @@ def main():
     app.add_handler(TypeHandler(Update, access_gate), group=-1)        # потом проверка ключа доступа
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler(["chess", "checkers"], chess_cmd))
+    app.add_handler(CommandHandler("pvz", pvz_cmd))
     app.add_handler(CommandHandler("subscribe", subscribe_cmd))
     app.add_handler(CommandHandler("unsubscribe", unsubscribe_cmd))
     app.add_handler(CommandHandler("stats", stats_cmd))
