@@ -1,3 +1,4 @@
 python-telegram-bot[webhooks,job-queue]
 pdfplumber
 requests
+aiohttp

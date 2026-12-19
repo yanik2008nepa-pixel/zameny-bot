@@ -30,6 +30,7 @@
   /roomcheck [дата] - диагностика кабинетов на перемене: что бот видит и что отправит по каждой перемене (только для ADMIN_IDS)
   /roomtest [каб.]  - показать пример сообщения «кабинет на перемене» (только для ADMIN_IDS)
   /mykey            - свой статус доступа
+  /chess            - шахматы (мини-приложение): с ботом или с другом; то же в «⚙️ Другое» → «♟ Шахматы»
 Группы и каналы: бота можно добавить в группу/канал - там он ничего не отвечает, только шлёт уведомления о заменах.
   фото замен        - (только ADMIN_IDS) пришли боту фото листа замен: бот прочитает группу, покажет предпросмотр и по кнопке
                       разошлёт фото + «Пары на дату». Без подписи - на завтра (в сб/вс - на понедельник); подпись «19.12», «пн», «сегодня» задаёт день.
@@ -60,10 +61,18 @@ from zoneinfo import ZoneInfo
 import pdfplumber
 import requests
 from telegram import (InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ReplyKeyboardMarkup,
-                      ReplyKeyboardRemove, Update)
+                      ReplyKeyboardRemove, Update, WebAppInfo)
 from telegram.error import BadRequest, ChatMigrated, Forbidden
 from telegram.ext import (Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, TypeHandler, filters)
+
+try:  # шахматы (мини-приложение): нужны файлы chess_engine.py, chess_web.py, chess_app.html рядом и пакет aiohttp
+    import hashlib
+    from aiohttp import web as aio_web
+    import chess_web
+    CHESS_IMPORT_ERROR = ""
+except ImportError as _chess_err:  # без них бот работает как раньше, только без шахмат
+    CHESS_IMPORT_ERROR = str(_chess_err)
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DISK_URL = os.environ.get("DISK_URL", "https://disk.yandex.by/d/mfUQ5pAX_ScALw")
@@ -2747,6 +2756,7 @@ def menu_markup(chat_id: int = 0) -> InlineKeyboardMarkup:
         [B("🔔 Звонки", callback_data="menu:b")],
         [B("🔔 Уведомления", callback_data="menu:n")],
         [B(f"🔀 Сравнение с расписанием: {'вкл' if get_cmp(chat_id) else 'выкл'}", callback_data="menu:c")],
+        *chess_menu_row(),
         [B("🆘 Помощь", callback_data="menu:h")],
         [B("✖️ Закрыть", callback_data="menu:x")],
     ])
@@ -3986,6 +3996,11 @@ async def kb_sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.args and context.args[0].startswith("chess_") and chess_base_url() \
+            and re.fullmatch(r"[0-9a-f]{8}", context.args[0][6:]):  # ссылка-приглашение в шахматную партию
+        await update.message.reply_text("♟ Тебя зовут сыграть в шахматы! Нажми кнопку, чтобы присоединиться к партии.",
+                                        reply_markup=chess_open_markup(context.args[0][6:]))
+        return
     DATA["kb"][str(update.effective_user.id)] = KB_VERSION  # /start и так присылает актуальные кнопки
     set_sub(update.effective_chat.id, True)
     await update.message.reply_text(
@@ -4955,6 +4970,124 @@ async def photo_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _edit(q, text, None)
 
 
+# ---------- Шахматы (мини-приложение Telegram) ----------
+# Страница chess_app.html и API живут на том же сервере, что и вебхук (см. serve_with_chess).
+
+CHESS_URL = os.environ.get("CHESS_URL", "").strip()  # если страницу хостите не на Render, а, например, на GitHub Pages
+CHESS_FILE = os.environ.get("CHESS_FILE", "").strip() or os.path.join(os.path.dirname(os.path.abspath(DATA_FILE)), "chess_games.json")
+
+
+def chess_base_url() -> str:
+    """Адрес страницы шахмат; пусто - шахматы не подключены."""
+    if CHESS_IMPORT_ERROR:
+        return ""
+    if CHESS_URL:
+        return CHESS_URL
+    ext = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    return ext + "/chess" if ext else ""
+
+
+def chess_url(game_id: str = "") -> str:
+    base = chess_base_url()
+    params = []
+    if game_id:
+        params.append("g=" + quote(game_id, safe=""))
+    if CHESS_URL:  # страница на другом сайте: говорим ей, где API
+        params.append("api=" + quote(os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/"), safe=""))
+    return base + (("&" if "?" in base else "?") + "&".join(params) if params else "")
+
+
+def chess_open_markup(game_id: str = "") -> InlineKeyboardMarkup:
+    label = "♟ Открыть партию" if game_id else "♟ Играть в шахматы"
+    return InlineKeyboardMarkup([[InlineKeyboardButton(label, web_app=WebAppInfo(url=chess_url(game_id)))]])
+
+
+def chess_menu_row() -> list:
+    return [[InlineKeyboardButton("♟ Шахматы", web_app=WebAppInfo(url=chess_url()))]] if chess_base_url() else []
+
+
+async def chess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not chess_base_url():
+        await update.message.reply_text("♟ Шахматы пока не подключены.")
+        return
+    await update.message.reply_text("♟ Шахматы: играй с ботом или с другом. Нажми кнопку ниже.",
+                                    reply_markup=chess_open_markup())
+
+
+async def serve_with_chess(app):
+    """Один веб-сервер (aiohttp) на одном порту: вебхук Telegram + страница шахмат + их API.
+    Заменяет app.run_webhook(), который занимал порт целиком."""
+    import signal
+    port = int(os.environ.get("PORT", 10000))
+    secret = hashlib.sha256(("webhook:" + BOT_TOKEN).encode()).hexdigest()  # Telegram будет подписывать им каждый запрос
+    allowed = [t for t in Update.ALL_TYPES if t not in ("chat_member", "message_reaction", "message_reaction_count",
+                                                        "edited_message", "edited_channel_post")]
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass
+
+    async def telegram_webhook(request):
+        if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != secret:
+            return aio_web.Response(status=403)
+        try:
+            data = await request.json()
+        except ValueError:
+            return aio_web.Response(status=400)
+        await app.update_queue.put(Update.de_json(data, app.bot))
+        return aio_web.Response()
+
+    async def root(request):  # keepalive_job и проверка здоровья Render обращаются сюда
+        return aio_web.Response(text="ok")
+
+    async def notify(uid, text, game_id):
+        await app.bot.send_message(uid, text, reply_markup=chess_open_markup(game_id))
+
+    def access_check(uid):
+        if is_banned(uid):
+            return "Доступ закрыт."
+        if not has_access(uid):
+            return "🔒 Нужен ключ доступа. Отправь его боту сообщением."
+        return None
+
+    chess = chess_web.ChessService(BOT_TOKEN, check_access=access_check, notify=notify, path=CHESS_FILE,
+                                   dev=os.environ.get("CHESS_DEV", "").lower() in ("1", "true", "on", "yes"))
+    web_app = aio_web.Application(client_max_size=1024 * 1024)
+    web_app.router.add_post("/" + BOT_TOKEN, telegram_webhook)
+    web_app.router.add_get("/", root)
+    chess_web.register(web_app, chess, os.path.join(os.path.dirname(os.path.abspath(__file__)), "chess_app.html"))
+
+    runner = None
+    async with app:
+        chess.bot_username = app.bot.username or ""
+        await app.start()
+        try:
+            runner = aio_web.AppRunner(web_app)
+            await runner.setup()
+            await aio_web.TCPSite(runner, "0.0.0.0", port).start()
+            await chess.start()
+            hook = f"{os.environ['RENDER_EXTERNAL_URL'].rstrip('/')}/{BOT_TOKEN}"
+            for attempt in range(5):
+                try:
+                    await app.bot.set_webhook(url=hook, allowed_updates=allowed, secret_token=secret)
+                    break
+                except Exception:  # noqa: BLE001
+                    log.exception("не получилось установить вебхук (попытка %s)", attempt + 1)
+                    await asyncio.sleep(3 * (attempt + 1))
+            else:
+                raise RuntimeError("не удалось установить вебхук Telegram")
+            log.info("Сервер запущен на порту %s, шахматы: %s", port, chess_base_url() or "выключены")
+            await stop.wait()
+        finally:
+            await chess.stop()
+            if runner:
+                await runner.cleanup()
+            await app.stop()
+
+
 def main():
     asyncio.set_event_loop(asyncio.new_event_loop())  # нужно для Python 3.14
     if not ADMIN_IDS:
@@ -4964,6 +5097,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL, antispam), group=-2)  # проверка на спам идёт первой
     app.add_handler(TypeHandler(Update, access_gate), group=-1)        # потом проверка ключа доступа
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("chess", chess_cmd))
     app.add_handler(CommandHandler("subscribe", subscribe_cmd))
     app.add_handler(CommandHandler("unsubscribe", unsubscribe_cmd))
     app.add_handler(CommandHandler("stats", stats_cmd))
@@ -5026,6 +5160,11 @@ def main():
         app.job_queue.run_repeating(evening_job, interval=60, first=25)  # расписание на завтра, у каждого своё время
         app.job_queue.run_repeating(access_job, interval=60, first=45)          # конец доступа по ключу
         app.job_queue.run_daily(backup_job, time=dtime(3, 0, tzinfo=TZ))        # копия данных админам
+    if CHESS_IMPORT_ERROR:
+        log.warning("Шахматы выключены (%s). Нужны chess_engine.py, chess_web.py, chess_app.html и пакет aiohttp.", CHESS_IMPORT_ERROR)
+    else:
+        asyncio.run(serve_with_chess(app))
+        return
     app.run_webhook(
         listen="0.0.0.0",
         port=int(os.environ.get("PORT", 10000)),
