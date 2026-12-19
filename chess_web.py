@@ -1,4 +1,4 @@
-"""Сервер шахмат для мини-приложения Telegram: партии, проверка пользователя и HTTP API.
+"""Сервер шахмат и шашек для мини-приложения Telegram: партии, проверка пользователя и HTTP API.
 
 Логика (ChessService) не зависит от aiohttp, а сам aiohttp подключается только в register().
 Игра всегда считается на сервере: страница только рисует доску и отправляет ходы.
@@ -9,11 +9,13 @@ import hmac
 import json
 import logging
 import os
+import random
 import secrets
 import time
 from collections import defaultdict
 from urllib.parse import parse_qsl
 
+import checkers_engine as dr
 from chess_engine import Board, PROMO_CHARS, choose_move, sq_index, sq_name, uci
 
 log = logging.getLogger("chess")
@@ -23,6 +25,16 @@ INIT_DATA_MAX_AGE = 2 * 24 * 3600     # сколько суток действу
 POLL_SECONDS = 25                      # сколько сервер держит запрос, ожидая хода соперника
 NOTIFY_GAP = 45                        # не чаще раза в N секунд напоминаем о ходе в одной партии
 LEVEL_NAMES = {1: "Новичок", 2: "Любитель", 3: "Сильный"}
+KINDS = ("chess", "checkers")      # какие игры есть в приложении
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # без похожих символов (0/O, 1/I)
+EMOTE_GAP = 10                         # не чаще одной фразы/эмодзи в N секунд от игрока
+PHRASES = ["Ты у меня получишь", "Ха-ха-ха", "Ты проиграешь", "Хороший ход!", "Давай быстрее", "Ой...", "Это была ошибка", "Сдавайся"]
+EMOJIS = ["👍", "💪", "🖕", "👎", "🥴", "🫤", "😳"]
+COMBOS = ["🫵🤡", "💪😎", "😳🫵", "👎🤡"]
+EMOTES = {f"p{i}": t for i, t in enumerate(PHRASES)}
+EMOTES.update({f"e{i}": t for i, t in enumerate(EMOJIS)})
+EMOTES.update({f"c{i}": t for i, t in enumerate(COMBOS)})
+CAP_LETTER = {1: "p", 2: "n", 3: "b", 4: "r", 5: "q"}   # как называем побитые фигуры
 KEEP_OVER = 3 * 24 * 3600              # законченные партии храним 3 суток
 KEEP_WAITING = 24 * 3600               # неначатые (ждут друга) - сутки
 KEEP_ACTIVE = 14 * 24 * 3600           # начатые, но заброшенные - две недели
@@ -65,16 +77,20 @@ def _short_name(user: dict) -> str:
 
 
 class Game:
-    def __init__(self, gid: str, mode: str, level: int = 2):
+    def __init__(self, gid: str, mode: str, level: int = 2, kind: str = "chess"):
         self.id, self.mode, self.level = gid, mode, level
+        self.kind = kind if kind in KINDS else "chess"
         self.white = self.black = None       # {"id": int, "name": str}; у бота id = 0
-        self.board = Board()
-        self.moves, self.sans = [], []       # ходы в виде e2e4 и в обычной записи (Nf3)
+        self.board = dr.Board() if self.kind == "checkers" else Board()
+        self.moves, self.sans = [], []       # ходы в виде e2e4 (шашки: c3-d4) и в обычной записи (Nf3, c3:e5)
+        self.caps = {"w": [], "b": []}       # что забрал каждый: у белых - чёрные фигуры (строчные), у чёрных - белые (заглавные)
         self.status = "waiting"              # waiting | active | over
         self.result = self.reason = None
         self.version = 1
         self.created = self.updated = time.time()
         # временные данные (не сохраняются)
+        self.code = ""                       # короткий код приглашения (пока ждём друга)
+        self.emote, self.emote_n, self.emote_at = None, 0, {}     # последняя фраза/эмодзи и когда кто слал (не сохраняется)
         self.waiters, self.thinking = [], False
         self.polls, self.last_seen, self.notified = defaultdict(int), {}, {}
         self.lock = asyncio.Lock()
@@ -94,6 +110,10 @@ class Game:
         p = self.player(self.board.turn)
         return self.status == "active" and self.mode == "bot" and bool(p) and p["id"] == 0
 
+    def emote_view(self):
+        e = self.emote
+        return {"n": e["n"], "side": e["side"], "text": e["text"], "age": round(time.time() - e["ts"], 1)} if e else None
+
     # --- изменения ---
     def bump(self):
         self.version += 1
@@ -103,10 +123,30 @@ class Game:
                 fut.set_result(None)
         self.waiters.clear()
 
-    def apply(self, m):
+    def _note_capture(self, m):
+        """Запоминает, какие фигуры забирает ход m (вызывать до board.play)."""
+        b = self.board
+        side = "w" if b.turn == 1 else "b"
+        got = []
+        if self.kind == "checkers":
+            got = ["m" if abs(b.b[sq]) == 1 else "k" for sq in m[1]]
+        else:
+            f, t, _ = m
+            v = b.b[t]
+            if not v and abs(b.b[f]) == 1 and (f ^ t) & 7 and t == b.ep:      # взятие на проходе
+                v = -b.b[f]
+            if v and abs(v) in CAP_LETTER:
+                got = [CAP_LETTER[abs(v)]]
+        self.caps[side] += [ch.upper() if side == "b" else ch for ch in got]
+
+    def _push(self, m):
+        self._note_capture(m)
         self.sans.append(self.board.san(m))
-        self.moves.append(uci(m))
+        self.moves.append(dr.uci(m) if self.kind == "checkers" else uci(m))
         self.board.play(m)
+
+    def apply(self, m):
+        self._push(m)
         oc = self.board.outcome()
         if oc:
             self.status, (self.result, self.reason) = "over", oc
@@ -116,28 +156,31 @@ class Game:
 
     # --- сохранение ---
     def dump(self) -> dict:
-        return {"id": self.id, "mode": self.mode, "level": self.level, "white": self.white, "black": self.black,
+        return {"id": self.id, "mode": self.mode, "level": self.level, "kind": self.kind, "code": self.code, "white": self.white, "black": self.black,
                 "moves": self.moves, "status": self.status, "result": self.result, "reason": self.reason,
                 "version": self.version, "created": self.created, "updated": self.updated}
 
     @classmethod
     def load(cls, d: dict) -> "Game":
-        g = cls(d["id"], d["mode"], d.get("level", 2))
+        g = cls(d["id"], d["mode"], d.get("level", 2), d.get("kind", "chess"))
         g.white, g.black = d.get("white"), d.get("black")
+        g.code = d.get("code", "")
         g.status, g.result, g.reason = d["status"], d.get("result"), d.get("reason")
         g.version, g.created, g.updated = d.get("version", 1), d.get("created", time.time()), d.get("updated", time.time())
         for u in d.get("moves", []):
-            m = g.board.find_move(sq_index(u[:2]), sq_index(u[2:4]), PROMO_CHARS[u[4]] if len(u) > 4 else 0)
+            if g.kind == "checkers":
+                m = g.board.find_move([dr.sq_index(x) for x in u.split("-")])
+            else:
+                m = g.board.find_move(sq_index(u[:2]), sq_index(u[2:4]), PROMO_CHARS[u[4]] if len(u) > 4 else 0)
             if not m:
                 raise ValueError(f"в партии {g.id} невозможный ход {u}")
-            g.sans.append(g.board.san(m))
-            g.moves.append(u)
-            g.board.play(m)
+            g._push(m)
         return g
 
 
 class ChessService:
-    def __init__(self, bot_token: str, check_access=None, notify=None, path: str = "chess_games.json", dev: bool = False):
+    def __init__(self, bot_token: str, check_access=None, notify=None, path: str = "chess_games.json", dev: bool = False,
+                 **_ignored):
         """check_access(uid) -> текст отказа или None; notify(uid, text, game_id) - async-функция отправки сообщения."""
         self.token, self.check_access, self.notify, self.path, self.dev = bot_token, check_access, notify, path, dev
         self.bot_username = ""
@@ -238,23 +281,38 @@ class ChessService:
     # ---------- вид партии для игрока ----------
     def view(self, g: Game, uid: int) -> dict:
         b, you = g.board, g.side_of(uid)
-        legal = {}
+        checkers = g.kind == "checkers"
+        legal, paths, must_capture = {}, [], False
         if g.status == "active" and you == b.turn and not g.thinking:
-            for f, t, _ in b.legal_moves():
-                lst = legal.setdefault(sq_name(f), [])
-                if sq_name(t) not in lst:
-                    lst.append(sq_name(t))
+            moves = b.legal_moves()
+            if checkers:
+                must_capture = bool(moves and moves[0][1])
+                for path, _, _ in moves:
+                    names = [dr.sq_name(s) for s in path]
+                    paths.append(names)
+                    lst = legal.setdefault(names[0], [])
+                    if names[1] not in lst:
+                        lst.append(names[1])
+            else:
+                for f, t, _ in moves:
+                    lst = legal.setdefault(sq_name(f), [])
+                    if sq_name(t) not in lst:
+                        lst.append(sq_name(t))
         last = None
         if g.moves:
-            last = [g.moves[-1][:2], g.moves[-1][2:4]]
+            last = g.moves[-1].split("-") if checkers else [g.moves[-1][:2], g.moves[-1][2:4]]
         out = {
-            "id": g.id, "mode": g.mode, "level": g.level, "level_name": LEVEL_NAMES.get(g.level, ""),
+            "id": g.id, "kind": g.kind, "mode": g.mode, "level": g.level, "level_name": LEVEL_NAMES.get(g.level, ""),
             "status": g.status, "version": g.version, "fen": b.fen(), "turn": "w" if b.turn == 1 else "b",
             "you": {1: "w", -1: "b", 0: None}[you],
             "white": g.white["name"] if g.white else None, "black": g.black["name"] if g.black else None,
-            "legal": legal, "last": last, "check": sq_name(b.king[b.turn]) if b.in_check() else None,
+            "legal": legal, "last": last,
+            "check": None if checkers else (sq_name(b.king[b.turn]) if b.in_check() else None),
             "moves": g.sans, "result": g.result, "reason": g.reason, "thinking": g.thinking,
+            "caps": g.caps, "code": g.code if g.status == "waiting" else None, "emote": g.emote_view(),
         }
+        if checkers:
+            out["paths"], out["capture"] = paths, must_capture
         if g.status == "waiting" and self.bot_username:
             out["invite"] = f"https://t.me/{self.bot_username}?start=chess_{g.id}"
         return out
@@ -279,6 +337,9 @@ class ChessService:
         mode = body.get("mode")
         if mode not in ("bot", "pvp"):
             raise ApiError(400, "Неизвестный режим игры.")
+        kind = body.get("kind", "chess")
+        if kind not in KINDS:
+            raise ApiError(400, "Неизвестная игра.")
         self._cleanup()
         if self._active_count(user["id"]) >= MAX_ACTIVE_PER_USER:
             raise ApiError(400, "Слишком много незаконченных партий. Закончи или сдай старые.")
@@ -292,7 +353,9 @@ class ChessService:
         gid = secrets.token_hex(4)
         while gid in self.games:
             gid = secrets.token_hex(4)
-        g = Game(gid, mode, level)
+        g = Game(gid, mode, level, kind)
+        if mode == "pvp":
+            g.code = self._new_code()
         me = {"id": user["id"], "name": user["name"]}
         if side == 1:
             g.white = me
@@ -310,8 +373,22 @@ class ChessService:
         self._start_bot(g)
         return self.view(g, user["id"])
 
-    async def join(self, user: dict, gid) -> dict:
-        g = self._get(gid)
+    def _new_code(self) -> str:
+        used = {x.code for x in self.games.values() if x.code}
+        while True:
+            code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+            if code not in used:
+                return code
+
+    def _by_code(self, code) -> Game:
+        code = "".join(ch for ch in str(code or "").upper() if ch.isalnum())
+        for g in self.games.values():
+            if g.code and g.code == code and g.status == "waiting":
+                return g
+        raise ApiError(404, "Партия с таким кодом не найдена или уже началась.")
+
+    async def join(self, user: dict, gid=None, code=None) -> dict:
+        g = self._by_code(code) if code else self._get(gid)
         uid = user["id"]
         if g.side_of(uid):
             return self.view(g, uid)           # уже в партии: просто открываем
@@ -323,6 +400,7 @@ class ChessService:
         else:
             g.black = me
         g.status = "active"
+        g.code = ""
         self._touch(g)
         creator = g.white if g.black is me else g.black
         await self._notify(g, creator["id"], f"👤 {user['name']} принял приглашение. Партия началась!", force=True)
@@ -351,10 +429,17 @@ class ChessService:
     async def move(self, user: dict, body: dict) -> dict:
         uid = user["id"]
         g = self._member(body.get("id"), uid)
+        f = t = promo = path = None
         try:
-            f, t = sq_index(body.get("from")), sq_index(body.get("to"))
-            promo_ch = str(body.get("promo") or "").lower()
-            promo = PROMO_CHARS[promo_ch] if promo_ch else 0
+            if g.kind == "checkers":
+                raw = body.get("path")
+                if not isinstance(raw, list) or not 2 <= len(raw) <= 24:
+                    raise ValueError("path")
+                path = [dr.sq_index(x) for x in raw]
+            else:
+                f, t = sq_index(body.get("from")), sq_index(body.get("to"))
+                promo_ch = str(body.get("promo") or "").lower()
+                promo = PROMO_CHARS[promo_ch] if promo_ch else 0
         except (ValueError, KeyError):
             raise ApiError(400, "Непонятный ход.")
         async with g.lock:
@@ -362,11 +447,14 @@ class ChessService:
                 raise ApiError(409, "Партия уже закончена." if g.status == "over" else "Ждём соперника.")
             if g.board.turn != g.side_of(uid) or g.thinking:
                 raise ApiError(409, "Сейчас не твой ход.")
-            m = g.board.find_move(f, t, promo)
-            if not m and promo:                          # лишнее поле promo у обычного хода - игнорируем
-                m = g.board.find_move(f, t, 0)
-            if not m and not promo:                      # пешка дошла до края без выбора - ставим ферзя
-                m = g.board.find_move(f, t, 5)
+            if g.kind == "checkers":
+                m = g.board.find_move(path)
+            else:
+                m = g.board.find_move(f, t, promo)
+                if not m and promo:                          # лишнее поле promo у обычного хода - игнорируем
+                    m = g.board.find_move(f, t, 0)
+                if not m and not promo:                      # пешка дошла до края без выбора - ставим ферзя
+                    m = g.board.find_move(f, t, 5)
             if not m:
                 raise ApiError(400, "Так ходить нельзя.")
             g.apply(m)
@@ -380,6 +468,38 @@ class ChessService:
         else:
             self._start_bot(g)
         return self.view(g, uid)
+
+    async def emote(self, user: dict, body: dict) -> dict:
+        uid = user["id"]
+        g = self._member(body.get("id"), uid)
+        key = str(body.get("e") or "")
+        if key not in EMOTES:
+            raise ApiError(400, "Неизвестная фраза.")
+        if g.status != "active":
+            raise ApiError(409, "Писать можно во время партии.")
+        now, side = time.time(), g.side_of(uid)
+        wait = EMOTE_GAP - (now - g.emote_at.get(uid, 0))
+        if wait > 0:
+            raise ApiError(429, f"Подожди ещё {int(wait) + 1} с.")
+        g.emote_at[uid] = now
+        g.emote_n += 1
+        g.emote = {"n": g.emote_n, "side": "w" if side == 1 else "b", "text": EMOTES[key], "ts": now}
+        g.bump()
+        if g.mode == "bot":
+            self._spawn(self._bot_reply(g))
+        return self.view(g, uid)
+
+    async def _bot_reply(self, g: Game):
+        if random.random() > 0.5:
+            return
+        await asyncio.sleep(1.0 + random.random() * 1.5)
+        if g.status != "active":
+            return
+        bot_side = "w" if g.white and g.white["id"] == 0 else "b"
+        g.emote_n += 1
+        g.emote = {"n": g.emote_n, "side": bot_side, "ts": time.time(),
+                   "text": random.choice(["👍", "😳", "Ха-ха-ха", "Хороший ход!", "🫵🤡", "💪", "Ой...", "🥴"])}
+        g.bump()
 
     async def resign(self, user: dict, gid) -> dict:
         uid = user["id"]
@@ -408,7 +528,7 @@ class ChessService:
             raise ApiError(409, "Сначала закончи эту партию.")
         if self._active_count(uid) >= MAX_ACTIVE_PER_USER:
             raise ApiError(400, "Слишком много незаконченных партий.")
-        g = Game(secrets.token_hex(4), old.mode, old.level)
+        g = Game(secrets.token_hex(4), old.mode, old.level, old.kind)
         g.white, g.black = old.black, old.white           # меняем цвета
         g.status = "active"
         self.games[g.id] = g
@@ -428,7 +548,7 @@ class ChessService:
             if not side or g.status == "over":
                 continue
             opp = g.player(-side)
-            out.append({"id": g.id, "mode": g.mode, "level_name": LEVEL_NAMES.get(g.level, ""),
+            out.append({"id": g.id, "kind": g.kind, "mode": g.mode, "level_name": LEVEL_NAMES.get(g.level, ""),
                         "opponent": opp["name"] if opp else None, "status": g.status,
                         "my_turn": g.status == "active" and g.board.turn == side, "color": "w" if side == 1 else "b"})
         return out
@@ -444,7 +564,8 @@ class ChessService:
             await asyncio.sleep(0.4)
             m = None
             try:
-                m = await asyncio.to_thread(choose_move, g.board.copy(), g.level)
+                chooser = dr.choose_move if g.kind == "checkers" else choose_move
+                m = await asyncio.to_thread(chooser, g.board.copy(), g.level)
             except Exception:  # noqa: BLE001
                 log.exception("шахматы: ошибка поиска хода")
             async with g.lock:
@@ -467,8 +588,11 @@ class ChessService:
             return "Мат! Ты победил 🎉" if won else "Мат. Ты проиграл."
         if g.reason == "resign":
             return "Соперник сдался. Ты победил 🎉" if won else "Ты сдался."
+        if g.reason == "nomoves":
+            return "У соперника не осталось ходов. Ты победил 🎉" if won else "У тебя не осталось ходов. Ты проиграл."
         names = {"stalemate": "пат", "insufficient": "не хватает фигур для мата",
-                 "fifty": "правило 50 ходов", "repetition": "троекратное повторение"}
+                 "fifty": "правило 50 ходов", "repetition": "троекратное повторение",
+                 "kings15": "15 ходов одними дамками"}
         return "Ничья: " + names.get(g.reason, "") if draw else ""
 
     async def _notify(self, g: Game, uid: int, text: str, force: bool = False):
@@ -490,7 +614,7 @@ class ChessService:
 # ---------- HTTP (aiohttp) ----------
 
 def register(app, service: ChessService, html_path: str):
-    """Добавляет в приложение aiohttp страницу /chess и API /api/chess/*."""
+    """Добавляет в приложение aiohttp страницу /chess (шахматы и шашки) и API /api/chess/*."""
     from aiohttp import web
 
     @web.middleware
@@ -537,7 +661,8 @@ def register(app, service: ChessService, html_path: str):
         return web.json_response({"game": await service.new_game(user_of(request), await body_of(request))})
 
     async def h_join(request):
-        return web.json_response({"game": await service.join(user_of(request), (await body_of(request)).get("id"))})
+        body = await body_of(request)
+        return web.json_response({"game": await service.join(user_of(request), body.get("id"), body.get("code"))})
 
     async def h_state(request):
         try:
@@ -559,6 +684,9 @@ def register(app, service: ChessService, html_path: str):
     async def h_mine(request):
         return web.json_response({"games": service.mine(user_of(request))})
 
+    async def h_emote(request):
+        return web.json_response({"game": await service.emote(user_of(request), await body_of(request))})
+
     app.router.add_get("/chess", page)
     app.router.add_get("/chess/", page)
     app.router.add_route("OPTIONS", "/api/chess/{tail:.*}", preflight)
@@ -569,3 +697,4 @@ def register(app, service: ChessService, html_path: str):
     app.router.add_post("/api/chess/resign", h_resign)
     app.router.add_post("/api/chess/rematch", h_rematch)
     app.router.add_get("/api/chess/mine", h_mine)
+    app.router.add_post("/api/chess/emote", h_emote)

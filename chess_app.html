@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Шахматы</title>
+<title>Шахматы и шашки</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
@@ -51,9 +51,11 @@
   .dot { width: 10px; height: 10px; border-radius: 50%; background: transparent; border: 2px solid var(--hint); }
   .dot.turn { background: #34c759; border-color: #34c759; }
   .player small { color: var(--hint); font-weight: 400; }
-  #board { width: var(--bs); height: var(--bs); margin: 0 auto; display: grid; grid-template-columns: repeat(8, 1fr);
+  #bwrap { width: var(--bs); height: var(--bs); margin: 0 auto; position: relative; }
+  #board { width: 100%; height: 100%; display: grid; grid-template-columns: repeat(8, 1fr);
     grid-template-rows: repeat(8, 1fr); touch-action: none; user-select: none; -webkit-user-select: none;
     border-radius: 6px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.25); position: relative; }
+  #fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: 6px; z-index: 5; }
   .sq { position: relative; display: flex; align-items: center; justify-content: center; }
   .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
   .sq.last::before { content: ""; position: absolute; inset: 0; background: rgba(255, 221, 0, .42); }
@@ -61,9 +63,30 @@
   .sq.chk::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, rgba(255,0,0,.85) 0%, rgba(255,0,0,0) 72%); }
   .sq.tgt::after { content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%; background: rgba(0, 0, 0, .25); }
   .sq.tgt.cap::after { width: 88%; height: 88%; background: none; border: 5px solid rgba(0, 0, 0, .25); }
-  .coord { position: absolute; font-size: calc(var(--bs) / 8 * .17); font-weight: 700; opacity: .7; pointer-events: none; }
-  .coord.f { right: 3%; bottom: 1%; } .coord.r { left: 4%; top: 2%; }
-  .sq.l .coord { color: var(--dark); } .sq.d .coord { color: var(--light); }
+  /* шашки */
+  .dk { position: relative; z-index: 1; width: 80%; height: 80%; border-radius: 50%; pointer-events: none;
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 3px rgba(0,0,0,.5); }
+  .dk::before { content: ""; position: absolute; inset: 13%; border-radius: 50%; border: 2px solid rgba(0,0,0,.2); }
+  .dk.w { background: radial-gradient(circle at 35% 30%, #fff, #ece4d2 55%, #c4b99e); }
+  .dk.b { background: radial-gradient(circle at 35% 30%, #707070, #2d2d2d 55%, #0f0f0f); }
+  .dk.b::before { border-color: rgba(255,255,255,.18); }
+  .dk.k::after { content: "♛︎"; position: relative; font-size: calc(var(--bs) / 8 * .44); line-height: 1; color: #d9a40f;
+    text-shadow: 0 1px 1px rgba(0,0,0,.65), 0 0 3px rgba(255,220,100,.5); }
+  .ghosted { opacity: .25; }
+  .sq.mid::before { content: ""; position: absolute; inset: 0; background: rgba(20, 160, 255, .3); }
+
+  /* взятые фигуры: в строке игрока */
+  .player .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player small { white-space: nowrap; }
+  .caps { margin-left: auto; display: flex; align-items: center; white-space: nowrap; min-height: 22px; font-weight: 400; }
+  .caps em { font-style: normal; font-size: 13px; color: var(--hint); margin-left: 6px; font-weight: 600; }
+  .cg { font-size: 20px; line-height: 1; margin-right: -5px; font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", "DejaVu Sans", sans-serif; }
+  .cg.w { color: #fff; text-shadow: 0 0 1px #000, 0 0 2px #000, 0 0 2px #000; }
+  .cg.b { color: #1d1d1d; text-shadow: 0 0 1px #fff, 0 0 2px rgba(255,255,255,.8); }
+  .mini { display: inline-block; width: 15px; height: 15px; border-radius: 50%; margin-right: -4px; box-shadow: 0 1px 2px rgba(0,0,0,.5); position: relative; }
+  .mini.w { background: radial-gradient(circle at 35% 30%, #fff, #c4b99e); }
+  .mini.b { background: radial-gradient(circle at 35% 30%, #707070, #0f0f0f); }
+  .mini.k::after { content: "♛︎"; position: absolute; inset: 0; font-size: 10px; line-height: 15px; text-align: center; color: #d9a40f; }
   .pc { position: relative; z-index: 1; font-size: calc(var(--bs) / 8 * .8); line-height: 1; pointer-events: none;
     font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", "DejaVu Sans", sans-serif; }
   .pc.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px #000, 0 1px 1px #000; }
@@ -71,27 +94,73 @@
   .pc.ghosted { opacity: .25; }
   #ghost { position: fixed; z-index: 50; pointer-events: none; transform: translate(-50%, -62%); line-height: 1;
     filter: drop-shadow(0 4px 4px rgba(0,0,0,.45)); }
-  #moves { width: var(--bs); margin: 8px auto 0; overflow-x: auto; white-space: nowrap; font-size: 14px; color: var(--hint); padding-bottom: 4px; }
-  #moves b { color: var(--text); font-weight: 600; margin-left: 6px; }
-  #moves b:first-child { margin-left: 0; }
-  #actions { width: var(--bs); margin: 10px auto 0; }
-  #invite { word-break: break-all; font-size: 13px; color: var(--hint); margin: 8px 0; }
+  #ghost.dk { display: flex; }
+  #ghost.dk::before { display: none; }
 
-  #modal { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
-  #modal .box { background: var(--bg); border-radius: 16px; padding: 18px; width: 100%; max-width: 340px; text-align: center; }
-  #modal h3 { margin: 0 0 12px; font-size: 19px; }
-  .promo { display: flex; gap: 8px; justify-content: center; }
-  .promo button { width: 64px; height: 64px; border-radius: 12px; border: 0; background: var(--dark); }
-  .promo .pc { font-size: 46px; }
-  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(30,30,30,.92); color: #fff;
-    padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90vw; z-index: 200; text-align: center; }
+  /* платные анимации */
+  .fxpc { position: absolute; width: 12.5%; height: 12.5%; display: flex; align-items: center; justify-content: center; will-change: transform; }
+  .fxpc.mv { z-index: 3; filter: drop-shadow(0 5px 4px rgba(0,0,0,.4)); }
+  .fxpc .dk { width: 80%; height: 80%; }
+  .fxp { position: absolute; z-index: 4; line-height: 1; pointer-events: none; will-change: transform, opacity; }
+  .fxring { position: absolute; z-index: 2; width: 12.5%; height: 12.5%; border-radius: 50%; pointer-events: none; }
+  .fxconf { position: absolute; z-index: 6; top: -6%; width: 7px; height: 12px; border-radius: 2px; pointer-events: none; }
+  @keyframes chkpulse { 0%, 100% { opacity: .55; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.12); } }
+  body.fx .sq.chk::before { animation: chkpulse .9s ease-in-out infinite; }
+  /* плавность, как в Duolingo / chess.com */
+  .btn, .seg button, .item { transition: transform .12s ease, opacity .15s ease, background .2s ease; }
+  .btn:active, .seg button:active, .item:active { transform: scale(.96); }
+  section:not([hidden]) { animation: rise .28s cubic-bezier(.2,.8,.3,1); }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+  .sq.tgt::after { animation: pop .2s cubic-bezier(.3,1.6,.5,1); }
+  .pc, .dk { transition: transform .16s cubic-bezier(.3,1.6,.5,1); }
+  .sq.sel .pc, .sq.sel .dk { transform: translateY(-7%) scale(1.1); }
+  body.fx .sq.last::before { animation: flash .6s ease-out; }
+  @keyframes flash { from { opacity: 0; } to { opacity: 1; } }
+  .dot.turn { animation: beat 1.4s ease-in-out infinite; }
+  @keyframes beat { 0%, 100% { box-shadow: 0 0 0 0 rgba(52,199,89,.55); } 50% { box-shadow: 0 0 0 5px rgba(52,199,89,0); } }
+  input#code-in { flex: 1.6; min-width: 0; padding: 12px; border-radius: 12px; border: 2px solid transparent; background: var(--bg); color: var(--text);
+    font: inherit; font-size: 18px; letter-spacing: .15em; text-transform: uppercase; text-align: center; }
+  input#code-in:focus { outline: none; border-color: var(--btn); }
+
+  /* код приглашения */
+  .codelabel { text-align: center; color: var(--hint); font-size: 13px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+  .codebig { text-align: center; font-size: 38px; font-weight: 800; letter-spacing: .12em; margin-bottom: 12px; padding: 8px; background: var(--card); border-radius: 14px; user-select: all; }
+  #invite { cursor: pointer; }
+
+  /* фразы и эмодзи над доской */
+  #emo { position: relative; width: var(--bs); height: 0; margin: 0 auto; z-index: 30; }
+  #emo-btn { border: 0; border-radius: 14px; background: var(--card); color: var(--text); font: inherit; font-size: 16px; padding: 5px 12px; min-width: 52px; }
+  #emo-btn.cool { opacity: .55; }
+  #tray { position: absolute; left: 0; right: 0; top: 4px; background: var(--bg); border-radius: 16px; padding: 10px 10px 6px;
+    box-shadow: 0 6px 24px rgba(0,0,0,.35); animation: pop .18s cubic-bezier(.3,1.4,.5,1); transform-origin: top left; max-height: calc(var(--bs) - 18px); overflow-y: auto; }
+  #tray.cool .em { opacity: .45; }
+  #tray .tt { font-size: 12px; color: var(--hint); text-transform: uppercase; letter-spacing: .04em; margin: 6px 2px 4px; }
+  #tray .trow { display: flex; flex-wrap: wrap; gap: 6px; }
+  #tray .em { border: 0; border-radius: 12px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; padding: 8px 11px; transition: transform .1s; }
+  #tray .em:active { transform: scale(.92); }
+  #tray .trow.ej .em { font-size: 24px; padding: 4px 10px; }
+  #tray .hintline { text-align: center; font-size: 12px; color: var(--hint); margin-top: 8px; }
+  #bubbles { position: absolute; left: 0; right: 0; top: 6px; pointer-events: none; }
+  .bub { position: absolute; top: 0; max-width: 72%; padding: 9px 14px; border-radius: 18px; font-weight: 700; font-size: 16px; line-height: 1.2;
+    box-shadow: 0 4px 14px rgba(0,0,0,.35); animation: bubin .35s cubic-bezier(.3,1.6,.5,1); transition: opacity .3s, transform .3s; }
+  .bub.op { left: 6px; background: #fff; color: #1c1c1e; border-bottom-left-radius: 4px; transform-origin: left top; }
+  .bub.me { right: 6px; background: var(--btn); color: var(--btn-text); border-bottom-right-radius: 4px; transform-origin: right top; }
+  .bub.big { font-size: 38px; padding: 6px 14px; }
+  .bub.out { opacity: 0; transform: translateY(-8px) scale(.9); }
+  @keyframes bubin { from { transform: scale(.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 </style>
 </head>
 <body>
 
 <section id="lobby" hidden>
-  <h1>♟ Шахматы</h1>
+  <h1 id="title">♟ Шахматы</h1>
   <div class="card">
+    <h2>Игра</h2>
+    <div class="seg" id="seg-game">
+      <button data-v="chess">♟ Шахматы</button>
+      <button data-v="checkers">🔴 Шашки</button>
+    </div>
     <h2>Мой цвет</h2>
     <div class="seg" id="seg-color">
       <button data-v="white">⚪ Белые</button>
@@ -112,16 +181,25 @@
     <button class="btn" id="btn-pvp">👥 Создать партию и пригласить</button>
   </div>
   <div class="card">
+    <h2>Войти по коду приглашения</h2>
+    <div class="row"><input id="code-in" maxlength="9" autocomplete="off" autocapitalize="characters" placeholder="КОД"><button class="btn" id="btn-code">Войти</button></div>
+  </div>
+  <div class="card">
+    <h2>Анимации</h2>
+    <div class="seg" id="seg-anim" style="margin:0"><button data-v="on">✨ Вкл</button><button data-v="off">Выкл</button></div>
+  </div>
+  <div class="card">
     <h2>Мои партии</h2>
     <div id="mine"><span class="empty">Загрузка…</span></div>
   </div>
 </section>
 
 <section id="game" hidden>
-  <div id="topbar"><button id="back">‹ Меню</button><div id="status"></div></div>
-  <div class="player" id="p-top"><span class="dot"></span><span class="nm"></span><small></small></div>
-  <div id="board"></div>
-  <div class="player" id="p-bot"><span class="dot"></span><span class="nm"></span><small></small></div>
+  <div id="topbar"><button id="back">‹ Меню</button><button id="emo-btn" hidden>💬</button><div id="status"></div></div>
+  <div class="player" id="p-top"><span class="dot"></span><span class="nm"></span><small></small><span class="caps"></span></div>
+  <div id="emo"><div id="bubbles"></div><div id="tray" hidden></div></div>
+  <div id="bwrap"><div id="board"></div><div id="fx"></div></div>
+  <div class="player" id="p-bot"><span class="dot"></span><span class="nm"></span><small></small><span class="caps"></span></div>
   <div id="moves"></div>
   <div id="actions"></div>
 </section>
@@ -141,14 +219,26 @@ if (!initData && qs.get("dev")) initData = "dev:" + qs.get("dev") + ":Player" + 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F" };   // у обоих цветов закрашенные фигуры
 const LEVELS = { 1: "Новичок", 2: "Любитель", 3: "Сильный" };
+const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки" };
 const FILES = "abcdefgh";
+const VAL = { chess: { p: 1, n: 3, b: 3, r: 5, q: 9 }, checkers: { m: 1, k: 3 } };   // для подсчёта «+N» у взятых фигур
+const FX = { glyphs: ["✦", "✧", "✶"], colors: ["#ffd84d", "#fff3b0", "#ffb300", "#ff9d3d"], ring: "#ffd84d" };   // частицы при взятии
+const PHRASES = [["p0", "Ты у меня получишь"], ["p1", "Ха-ха-ха"], ["p2", "Ты проиграешь"], ["p3", "Хороший ход!"], ["p4", "Давай быстрее"], ["p5", "Ой..."], ["p6", "Это была ошибка"], ["p7", "Сдавайся"]];
+const EMOJIS = [["e0", "👍"], ["e1", "💪"], ["e2", "🖕"], ["e3", "👎"], ["e4", "🥴"], ["e5", "🫤"], ["e6", "😳"]];
+const COMBOS = [["c0", "🫵🤡"], ["c1", "💪😎"], ["c2", "😳🫵"], ["c3", "👎🤡"]];
+const EMOTE_GAP = 10000;
 
 let G = null;            // текущая партия (как прислал сервер)
 let pos = [];            // доска для показа: 64 клетки, a1 = 0, буквы FEN или ""
 let sel = null, drag = null, pending = false;
+let curPath = [];        // шашки: уже выбранная часть хода (первая клетка - шашка)
+let shown = 0;           // сколько ходов партии уже отражено на экране (чтобы не анимировать свой ход дважды)
 let pollId = 0, pollCtl = null;
-const pref = { color: "random", level: 2 };
+let lastEmoteN = 0, emoteUntil = 0, emoteTimer = 0;
+const pref = { game: "chess", color: "random", level: 2, anim: "on" };
 try { Object.assign(pref, JSON.parse(localStorage.getItem("chessPref") || "{}")); } catch (e) {}
+if (pref.anim !== "off") pref.anim = "on";
+if (pref.game !== "chess" && pref.game !== "checkers") pref.game = "chess";
 
 // ---------- мелочи ----------
 function toast(text) {
@@ -187,29 +277,48 @@ function parseFen(fen) {
 const sqName = (s) => FILES[s & 7] + ((s >> 3) + 1);
 const sqIdx = (n) => (+n[1] - 1) * 8 + FILES.indexOf(n[0]);
 const flipped = () => G && G.you === "b";
+const isChk = () => !!G && G.kind === "checkers";
 function sqAt(row, col) { return flipped() ? row * 8 + (7 - col) : (7 - row) * 8 + col; }   // клетка по строке/столбцу на экране
+function rc(name) { const s = sqIdx(name); return flipped() ? [s >> 3, 7 - (s & 7)] : [7 - (s >> 3), s & 7]; }   // [строка, столбец] на экране
 const isMine = (p) => p && G.you && (G.you === "w" ? p === p.toUpperCase() : p === p.toLowerCase());
+
+function pieceNode(p) {
+  const white = p === p.toUpperCase(), low = p.toLowerCase();
+  if (isChk()) return el("div", "dk " + (white ? "w" : "b") + (low === "k" ? " k" : ""));
+  return el("span", "pc " + (white ? "w" : "b"), GLYPH[low] + "\uFE0E");
+}
+
+function nextSquares(prefix) {     // шашки: куда можно пойти дальше, если уже выбрана часть хода
+  const out = new Set();
+  for (const p of G.paths || []) {
+    if (p.length > prefix.length && prefix.every((q, i) => p[i] === q)) out.add(p[prefix.length]);
+  }
+  return out;
+}
 
 function renderBoard() {
   const board = $("board"); board.textContent = "";
   const lastSet = new Set(G.last || []);
   const legal = G.legal || {};
-  const targets = sel && legal[sel] ? new Set(legal[sel]) : new Set();
+  let targets = new Set();
+  if (isChk()) { if (curPath.length) targets = nextSquares(curPath); }
+  else if (sel && legal[sel]) targets = new Set(legal[sel]);
+  const mid = new Set(curPath.slice(1));
   for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
     const s = sqAt(row, col), name = sqName(s), light = ((s >> 3) + (s & 7)) % 2 === 1;
-    const d = el("div", "sq " + (light ? "l" : "d"));
+    const d = el("div", "sq " + (light ? "l" : "d")); d.dataset.sq = name;
     if (lastSet.has(name)) d.classList.add("last");
+    if (mid.has(name)) d.classList.add("mid");
     if (name === sel) d.classList.add("sel");
     if (G.check === name) d.classList.add("chk");
-    if (targets.has(name)) { d.classList.add("tgt"); if (pos[s]) d.classList.add("cap"); }
+    if (targets.has(name)) { d.classList.add("tgt"); if (isChk() ? G.capture : pos[s]) d.classList.add("cap"); }
     const p = pos[s];
     if (p) {
-      const pc = el("span", "pc " + (p === p.toUpperCase() ? "w" : "b"), GLYPH[p.toLowerCase()] + "\uFE0E");
+      const pc = pieceNode(p);
       if (drag && drag.started && drag.from === name) pc.classList.add("ghosted");
+      if (fxHide.has(name)) pc.style.visibility = "hidden";
       d.appendChild(pc);
     }
-    if (col === 0) d.appendChild(el("span", "coord r", String((s >> 3) + 1)));
-    if (row === 7) d.appendChild(el("span", "coord f", FILES[s & 7]));
     board.appendChild(d);
   }
 }
@@ -219,11 +328,13 @@ function resultText() {
   const won = w && w === you;
   switch (G.reason) {
     case "checkmate": return won ? "Мат! Вы победили 🎉" : "Мат. Вы проиграли";
+    case "nomoves": return won ? "Победа! У соперника нет ходов 🎉" : "У вас нет ходов. Вы проиграли";
     case "resign": return won ? "Соперник сдался. Победа! 🎉" : "Вы сдались";
     case "stalemate": return "Пат — ничья";
     case "insufficient": return "Ничья: не хватает фигур для мата";
     case "fifty": return "Ничья: правило 50 ходов";
     case "repetition": return "Ничья: троекратное повторение";
+    case "kings15": return "Ничья: 15 ходов одними дамками";
   }
   return "Партия окончена";
 }
@@ -233,8 +344,22 @@ function renderStatus() {
   if (G.status === "waiting") s.textContent = "Ждём соперника…";
   else if (G.status === "over") s.textContent = resultText();
   else if (G.thinking) s.textContent = "Бот думает…";
-  else if (G.turn === G.you) s.textContent = G.check ? "Шах! Ваш ход" : "Ваш ход";
+  else if (G.turn === G.you) s.textContent = G.check ? "Шах! Ваш ход" : G.capture ? "Ваш ход — бейте!" : "Ваш ход";
   else s.textContent = G.check ? "Шах сопернику. Ход соперника" : "Ход соперника";
+}
+
+// ---------- взятые фигуры (вместо букв и цифр у доски) ----------
+function capGlyph(ch) {
+  const white = ch === ch.toUpperCase(), low = ch.toLowerCase();
+  if (isChk()) return el("i", "mini " + (white ? "w" : "b") + (low === "k" ? " k" : ""));
+  return el("span", "cg " + (white ? "w" : "b"), GLYPH[low] + "\uFE0E");
+}
+function capsValue(list) { const v = VAL[G.kind || "chess"]; return list.reduce((a, ch) => a + (v[ch.toLowerCase()] || 0), 0); }
+function fillCaps(box, list, lead) {
+  const slot = box.querySelector(".caps"); slot.textContent = "";
+  const v = VAL[G.kind || "chess"];
+  list.slice().sort((a, b) => (v[b.toLowerCase()] || 0) - (v[a.toLowerCase()] || 0)).forEach((ch) => slot.appendChild(capGlyph(ch)));
+  if (lead > 0) slot.appendChild(el("em", "", "+" + lead));
 }
 
 function renderPlayers() {
@@ -246,7 +371,12 @@ function renderPlayers() {
     box.querySelector(".dot").classList.toggle("turn", G.status === "active" && G.turn === (side === "white" ? "w" : "b"));
   };
   fill($("p-top"), other, "");
-  fill($("p-bot"), mine, "вы");
+  fill($("p-bot"), mine, G.demo ? "" : "вы");
+  const caps = G.caps || { w: [], b: [] };
+  const ms = G.you === "b" ? "b" : "w", os = ms === "w" ? "b" : "w";
+  const diff = capsValue(caps[ms] || []) - capsValue(caps[os] || []);
+  fillCaps($("p-bot"), caps[ms] || [], diff);
+  fillCaps($("p-top"), caps[os] || [], -diff);
 }
 
 function renderMoves() {
@@ -259,8 +389,14 @@ function renderActions() {
   const a = $("actions"); a.textContent = "";
   const btn = (text, cls, fn) => { const b = el("button", "btn " + cls, text); b.style.marginBottom = "8px"; b.onclick = fn; a.appendChild(b); return b; };
   if (G.status === "waiting") {
-    btn("📨 Пригласить друга", "", shareInvite);
-    if (G.invite) { const inv = el("div", "", G.invite); inv.id = "invite"; a.appendChild(inv); }
+    if (G.code) {
+      a.appendChild(el("div", "codelabel", "Код приглашения"));
+      const cb = el("div", "codebig", G.code.slice(0, 3) + " " + G.code.slice(3)); cb.onclick = () => copyText(G.code, "Код скопирован");
+      a.appendChild(cb);
+    }
+    btn("📨 Отправить ссылку", "", shareInvite);
+    if (G.code) btn("📋 Скопировать код", "ghost", () => copyText(G.code, "Код скопирован"));
+    if (G.invite) { const inv = el("div", "", G.invite); inv.id = "invite"; inv.onclick = () => copyText(G.invite, "Ссылка скопирована"); a.appendChild(inv); }
     btn("Отменить приглашение", "ghost", resign);
   } else if (G.status === "active") {
     btn("🏳️ Сдаться", "ghost", () => ask("Сдаться в этой партии?", resign));
@@ -270,7 +406,153 @@ function renderActions() {
   }
 }
 
-function renderAll() { renderStatus(); renderPlayers(); renderBoard(); renderMoves(); renderActions(); }
+function renderAll() {
+  document.body.classList.toggle("fx", animOn());
+  renderStatus(); renderPlayers(); renderBoard(); renderMoves(); renderActions(); renderEmoteBtn();
+}
+
+// ---------- платные анимации ----------
+const fxHide = new Set();           // клетки, где шашку/фигуру временно прячем (её «заменяет» летящая копия)
+let fxTok = 0;
+const REDUCED = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+function animOn() { return !!G && pref.anim !== "off" && !REDUCED; }
+function fxStyle() { return FX; }
+
+function fxClear() {
+  $("fx").textContent = "";
+  [...fxHide].forEach((n) => fxSetHidden(n, false));
+}
+function fxSetHidden(name, on) {
+  if (on) fxHide.add(name); else fxHide.delete(name);
+  const sq = $("board").querySelector('[data-sq="' + name + '"]');
+  const pc = sq && sq.querySelector(".pc, .dk");
+  if (pc) pc.style.visibility = on ? "hidden" : "";
+}
+function pieceFloat(p, name, cls) {
+  const [r, c] = rc(name), w = el("div", "fxpc" + (cls ? " " + cls : ""));
+  w.style.left = c * 12.5 + "%"; w.style.top = r * 12.5 + "%";
+  w.appendChild(pieceNode(p));
+  $("fx").appendChild(w);
+  return w;
+}
+function burst(name, count) {
+  const [r, c] = rc(name), layer = $("fx"), st = fxStyle(), sq = $("board").offsetWidth / 8;
+  const ring = el("div", "fxring");
+  ring.style.left = c * 12.5 + "%"; ring.style.top = r * 12.5 + "%"; ring.style.border = "3px solid " + st.ring;
+  layer.appendChild(ring);
+  ring.animate([{ transform: "scale(.3)", opacity: .95 }, { transform: "scale(1.9)", opacity: 0 }], { duration: 520, easing: "ease-out" }).onfinish = () => ring.remove();
+  const n = count || 14, cx = (c + .5) * sq, cy = (r + .5) * sq;
+  for (let i = 0; i < n; i++) {
+    const p = el("span", "fxp", st.glyphs[i % st.glyphs.length]);
+    p.style.left = cx + "px"; p.style.top = cy + "px"; p.style.color = st.colors[i % st.colors.length];
+    p.style.fontSize = (sq * (.22 + Math.random() * .22)) + "px";
+    layer.appendChild(p);
+    const ang = Math.random() * Math.PI * 2, dist = sq * (.5 + Math.random() * 1.0), dur = 520 + Math.random() * 420;
+    const dx = Math.cos(ang) * dist, dy = Math.sin(ang) * dist + sq * .25;
+    p.animate([
+      { transform: "translate(-50%,-50%) scale(1) rotate(0deg)", opacity: 1 },
+      { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.25) rotate(${(Math.random() * 360) | 0}deg)`, opacity: 0 },
+    ], { duration: dur, easing: "cubic-bezier(.1,.7,.3,1)" }).onfinish = () => p.remove();
+  }
+}
+function ringAt(name, color) {
+  const [r, c] = rc(name), ring = el("div", "fxring");
+  ring.style.left = c * 12.5 + "%"; ring.style.top = r * 12.5 + "%"; ring.style.border = "3px solid " + color;
+  $("fx").appendChild(ring);
+  ring.animate([{ transform: "scale(.4)", opacity: 1 }, { transform: "scale(2.2)", opacity: 0 }], { duration: 700, easing: "ease-out" }).onfinish = () => ring.remove();
+}
+function confetti() {
+  const layer = $("fx"), st = fxStyle(), H = $("board").offsetHeight;
+  const colors = st.colors.concat(["#ff4d6d", "#4dd2ff", "#7dff6b", "#ffffff"]);
+  for (let i = 0; i < 42; i++) {
+    const p = el("div", "fxconf");
+    p.style.left = (Math.random() * 100) + "%"; p.style.background = colors[i % colors.length];
+    layer.appendChild(p);
+    const dx = (Math.random() - .5) * 120, rot = (Math.random() * 900 - 450) | 0;
+    p.animate([{ transform: "translate(0,0) rotate(0deg)", opacity: 1 }, { transform: `translate(${dx}px, ${H * 1.15}px) rotate(${rot}deg)`, opacity: .9 }],
+      { duration: 1500 + Math.random() * 1400, delay: Math.random() * 500, easing: "cubic-bezier(.3,.2,.5,1)", fill: "backwards" }).onfinish = () => p.remove();
+  }
+}
+function onSeg(a, b, c) {           // клетка c лежит на отрезке a-b (не считая a, считая b)
+  const A = rc(a), B = rc(b), C = rc(c);
+  if (C[0] === B[0] && C[1] === B[1]) return true;
+  const vr = B[0] - A[0], vc = B[1] - A[1], wr = C[0] - A[0], wc = C[1] - A[1];
+  if (vr * wc - vc * wr !== 0) return false;
+  const dot = vr * wr + vc * wc;
+  return dot > 0 && dot < vr * vr + vc * vc;
+}
+async function fxAnim(node, frames, opt) {
+  const a = node.animate(frames, opt);
+  try { await a.finished; } catch (e) {}
+}
+
+// oldP/newP - доска до и после хода (массивы по 64), path - клетки пути движущейся фигуры, mover - "w"/"b",
+// slide - показывать ли скольжение (при перетаскивании фигура уже на месте), checkSq - где шах (или null)
+async function fxPlay(oldP, newP, path, mover, slide, checkSq) {
+  if (!animOn() || !path || path.length < 2) return;
+  const tok = ++fxTok; fxClear();
+  const layer = $("fx");
+  const enemy = (p) => p && (p === p.toUpperCase()) !== (mover === "w");
+  const caps = [];
+  for (let s = 0; s < 64; s++) if (enemy(oldP[s]) && !enemy(newP[s])) caps.push(sqName(s));
+  const first = path[0], last = path[path.length - 1];
+  const orig = oldP[sqIdx(first)], moving = newP[sqIdx(last)];
+  const clones = {};
+  if (slide) for (const c of caps) clones[c] = pieceFloat(oldP[sqIdx(c)], c);
+  const hit = (c) => {
+    const n = clones[c];
+    if (n) {
+      n.animate([{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.2)", opacity: .95, offset: .3 }, { transform: "scale(.15) rotate(50deg)", opacity: 0 }],
+        { duration: 420, easing: "ease-in", fill: "forwards" }).onfinish = () => n.remove();
+    }
+    burst(c);
+  };
+  const rest = new Set(caps);
+  if (slide && orig) {
+    fxSetHidden(last, true);
+    const jobs = [];
+    // рокировка: вместе с королём едет ладья
+    if (!isChk() && orig.toLowerCase() === "k" && Math.abs(sqIdx(last) - sqIdx(first)) === 2) {
+      const f = sqIdx(first), t = sqIdx(last), k = t > f, rf = sqName(k ? f + 3 : f - 4), rt = sqName(k ? f + 1 : f - 1);
+      const rook = newP[sqIdx(rt)];
+      if (rook) {
+        fxSetHidden(rt, true);
+        const rw = pieceFloat(rook, rf, "mv"), A = rc(rf), B = rc(rt);
+        jobs.push(fxAnim(rw, [{ transform: "translate(0,0)" }, { transform: `translate(${(B[1] - A[1]) * 100}%, ${(B[0] - A[0]) * 100}%)` }],
+          { duration: 330, easing: "cubic-bezier(.3,.7,.2,1)", fill: "forwards" }).then(() => { fxSetHidden(rt, false); rw.remove(); }));
+      }
+    }
+    const mv = pieceFloat(orig, first, "mv"), O = rc(first);
+    let prev = [0, 0];
+    for (let i = 1; i < path.length; i++) {
+      const B = rc(path[i]), to = [(B[1] - O[1]) * 100, (B[0] - O[0]) * 100];
+      const dist = Math.max(Math.abs(to[0]), Math.abs(to[1])) / 100;
+      const dur = Math.min(150 + dist * 70, 380), lastSeg = i === path.length - 1;
+      const T = (p, sc) => `translate(${p[0]}%, ${p[1]}%) scale(${sc})`;
+      await fxAnim(mv, lastSeg
+        ? [{ transform: T(prev, i === 1 ? 1.1 : 1.12), offset: 0 }, { transform: T(to, 1.12), offset: .78, easing: "ease-out" }, { transform: T(to, .94), offset: .9 }, { transform: T(to, 1), offset: 1 }]
+        : [{ transform: T(prev, i === 1 ? 1.1 : 1.12) }, { transform: T(to, 1.12) }],
+        { duration: dur + (lastSeg ? 90 : 0), easing: "cubic-bezier(.35,.0,.25,1)", fill: "forwards" });
+      if (tok !== fxTok) return;
+      prev = to;
+      for (const c of [...rest]) if (onSeg(path[i - 1], path[i], c)) { hit(c); rest.delete(c); }
+    }
+    mv.remove(); fxSetHidden(last, false);
+    await Promise.all(jobs);
+  }
+  if (tok !== fxTok) return;
+  for (const c of rest) { if (slide) hit(c); else burst(c); }
+  if (orig && moving && orig.toLowerCase() !== moving.toLowerCase() && !isChk()) burst(last, 18);     // превращение пешки
+  else if (orig && moving && orig.toLowerCase() === "m" && moving.toLowerCase() === "k") burst(last, 18);   // шашка стала дамкой
+  if (checkSq) ringAt(checkSq, "#ff3b30");
+}
+
+function animateArrival(oldP, g) {      // пришёл ход соперника/бота
+  const path = g.last;
+  if (!path || path.length < 2) return;
+  const mover = g.turn === "w" ? "b" : "w";
+  fxPlay(oldP, pos, path, mover, true, g.check);
+}
 
 // ---------- экраны ----------
 function show(which) {
@@ -281,18 +563,32 @@ function show(which) {
 function applyGame(g) {
   if (G && g.id === G.id && g.version < G.version) return;
   const prev = G && G.id === g.id ? G : null;
+  const oldPos = pos.slice();
   G = g; pos = parseFen(g.fen); pending = false;
-  if (!(sel && g.legal && g.legal[sel])) sel = null;
+  if (g.kind === "checkers") {
+    if (!(curPath.length && (g.paths || []).some((p) => curPath.every((q, i) => p[i] === q)))) { curPath = []; sel = null; }
+  } else {
+    curPath = [];
+    if (!(sel && g.legal && g.legal[sel])) sel = null;
+  }
   renderAll();
+  handleEmote(g, !prev);
+  const arrived = !!prev && g.moves.length === shown + 1;   // анимируем только один новый ход (если пропустили несколько - просто показываем позицию)
+  shown = g.moves.length;
+  if (arrived) animateArrival(oldPos, g);
   if (prev && g.version > prev.version) {
-    if (g.status === "over" && prev.status !== "over") haptic(g.reason === "checkmate" ? "ok" : "err");
+    if (g.status === "over" && prev.status !== "over") {
+      const won = (g.result === "1-0" && g.you === "w") || (g.result === "0-1" && g.you === "b");
+      haptic(won ? "ok" : "err");
+      if (won && animOn()) setTimeout(() => { if (G && G.id === g.id) confetti(); }, arrived ? 900 : 600);
+    }
     else if (g.turn === g.you && prev.turn !== prev.you) haptic();
   }
 }
 
 function openGame(g) {
-  sel = null; drag = null; G = null;
-  applyGame(g); show("game");
+  sel = null; drag = null; G = null; curPath = []; fxClear(); fxTok++; clearBubbles(); closeEmotes();
+  applyGame(g); shown = g.moves.length; show("game");
   const my = ++pollId;
   if (pollCtl) pollCtl.abort();
   poll(my, g.id);
@@ -315,7 +611,8 @@ async function poll(my, id) {
 }
 
 async function showLobby() {
-  pollId++; if (pollCtl) pollCtl.abort(); G = null;
+  pollId++; if (pollCtl) pollCtl.abort(); G = null; fxTok++; fxClear(); closeEmotes(); clearBubbles();
+  document.body.classList.remove("fx");
   show("lobby"); markSegs();
   const box = $("mine");
   try {
@@ -325,7 +622,7 @@ async function showLobby() {
     r.games.forEach((g) => {
       const it = el("div", "item");
       const left = el("div");
-      left.appendChild(el("div", "", (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
+      left.appendChild(el("div", "", (g.kind === "checkers" ? "🔴 " : "♟ ") + (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
       left.appendChild(el("small", "", g.status === "waiting" ? "ждёт соперника" : g.my_turn ? "ваш ход" : "ход соперника"));
       it.appendChild(left);
       if (g.my_turn) it.appendChild(el("span", "mine", "ваш ход"));
@@ -337,16 +634,15 @@ async function showLobby() {
 
 // ---------- действия ----------
 async function newGame(mode) {
-  const body = { mode, color: pref.color, level: +pref.level };
+  const body = { mode, kind: pref.game, color: pref.color, level: +pref.level };
   try {
     const r = await api("/api/chess/new", body);
     openGame(r.game);
-    if (mode === "pvp") shareInvite();
   } catch (e) { toast(e.message); }
 }
 function shareInvite() {
   if (!G || !G.invite) return;
-  const text = "Сыграем в шахматы?";
+  const text = (G.kind === "checkers" ? "Сыграем в шашки?" : "Сыграем в шахматы?") + (G.code ? " Код приглашения: " + G.code : "");
   const url = "https://t.me/share/url?url=" + encodeURIComponent(G.invite) + "&text=" + encodeURIComponent(text);
   try { tg.openTelegramLink(url); return; } catch (e) {}
   try { navigator.clipboard.writeText(G.invite); toast("Ссылка скопирована"); } catch (e) { window.open(url, "_blank"); }
@@ -362,6 +658,69 @@ async function rematch() {
   try { openGame((await api("/api/chess/rematch", { id: G.id })).game); } catch (e) { toast(e.message); }
 }
 
+// ---------- фразы и эмодзи (над доской) ----------
+function clearBubbles() { $("bubbles").textContent = ""; }
+function closeEmotes() { $("tray").hidden = true; }
+function showBubble(side, text) {
+  const mine = side === G.you, box = $("bubbles");
+  box.querySelectorAll(mine ? ".bub.me" : ".bub.op").forEach((n) => n.remove());
+  const onlyEmoji = !/[A-Za-zА-Яа-яЁё]/.test(text);
+  const b = el("div", "bub " + (mine ? "me" : "op") + (onlyEmoji ? " big" : ""), text);
+  box.appendChild(b);
+  setTimeout(() => { b.classList.add("out"); setTimeout(() => b.remove(), 300); }, 4000);
+}
+function handleEmote(g, firstLoad) {
+  const e = g.emote;
+  if (!e) { if (firstLoad) lastEmoteN = 0; return; }
+  if (firstLoad) { lastEmoteN = e.n; return; }
+  if (e.n === lastEmoteN) return;
+  lastEmoteN = e.n;
+  if (e.age < 8) { showBubble(e.side, e.text); if (e.side !== g.you) haptic(); }
+}
+function renderEmoteBtn() {
+  const b = $("emo-btn"), live = G && G.status === "active" && !G.demo;
+  b.hidden = !live;
+  if (!live) { closeEmotes(); return; }
+  const left = Math.ceil((emoteUntil - Date.now()) / 1000);
+  b.textContent = left > 0 ? "💬 " + left : "💬";
+  b.classList.toggle("cool", left > 0);
+  $("tray").classList.toggle("cool", left > 0);
+  if (left > 0 && !emoteTimer) emoteTimer = setInterval(() => { renderEmoteBtn(); if (Date.now() >= emoteUntil) { clearInterval(emoteTimer); emoteTimer = 0; } }, 500);
+}
+function buildTray() {
+  const t = $("tray"); t.textContent = "";
+  const section = (title, list, cls) => {
+    t.appendChild(el("div", "tt", title));
+    const row = el("div", "trow " + cls);
+    list.forEach(([key, text]) => { const b = el("button", "em", text); b.onclick = () => sendEmote(key); row.appendChild(b); });
+    t.appendChild(row);
+  };
+  section("Фразы", PHRASES, "ph"); section("Эмодзи", EMOJIS, "ej"); section("Комбо", COMBOS, "ej");
+  t.appendChild(el("div", "hintline", "Не чаще раза в 10 секунд"));
+}
+function toggleEmotes() {
+  if (!G || G.status !== "active") return;
+  $("tray").hidden = !$("tray").hidden;
+}
+async function sendEmote(key) {
+  if (Date.now() < emoteUntil) { toast("Подожди " + Math.ceil((emoteUntil - Date.now()) / 1000) + " с."); return; }
+  closeEmotes();
+  emoteUntil = Date.now() + EMOTE_GAP; renderEmoteBtn();
+  try { applyGame((await api("/api/chess/emote", { id: G.id, e: key })).game); haptic(); }
+  catch (e) { toast(e.message); if (e.status !== 429) { emoteUntil = 0; renderEmoteBtn(); } }
+}
+
+// ---------- вход по коду ----------
+async function joinByCode() {
+  const code = $("code-in").value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (code.length < 4) { toast("Введи код приглашения."); return; }
+  try { $("code-in").value = ""; openGame((await api("/api/chess/join", { code })).game); }
+  catch (e) { toast(e.message); }
+}
+function copyText(text, okMsg) {
+  try { navigator.clipboard.writeText(text).then(() => toast(okMsg), () => toast(text)); } catch (e) { toast(text); }
+}
+
 // ---------- ходы: касание и перетаскивание ----------
 function squareFromEvent(e) {
   const r = $("board").getBoundingClientRect();
@@ -373,6 +732,7 @@ function squareFromEvent(e) {
 function onDown(e) {
   if (!G || G.status !== "active" || pending || (e.pointerType === "mouse" && e.button !== 0)) return;
   const name = squareFromEvent(e); if (!name) return;
+  if (isChk()) { onDownChk(e, name); return; }
   const legal = G.legal || {};
   if (sel && legal[sel] && legal[sel].includes(name)) { tryMove(sel, name); return; }
   if (legal[name]) {
@@ -381,14 +741,36 @@ function onDown(e) {
   } else { sel = null; }
   renderBoard(); e.preventDefault();
 }
+function onDownChk(e, name) {
+  const starts = G.legal || {};
+  if (curPath.length && nextSquares(curPath).has(name)) { stepChk(name, false); e.preventDefault(); return; }
+  if (starts[name] && (curPath.length <= 1 || name === curPath[0])) {
+    curPath = [name]; sel = name;
+    drag = { from: name, x0: e.clientX, y0: e.clientY, started: false, id: e.pointerId };
+    try { $("board").setPointerCapture(e.pointerId); } catch (err) {}
+  } else if (curPath.length <= 1) { curPath = []; sel = null; }
+  renderBoard(); e.preventDefault();
+}
+function stepChk(name, dragged) {      // шашки: добавляем клетку к ходу; если ход завершён - отправляем
+  curPath.push(name);
+  const full = (G.paths || []).some((p) => p.length === curPath.length && p.every((q, i) => q === curPath[i]));
+  if (full) { const path = curPath.slice(); curPath = []; sel = null; sendMoveChk(path, dragged); }
+  else { sel = curPath[0]; haptic(); renderBoard(); }
+}
 function onMove(e) {
   if (!drag || e.pointerId !== drag.id) return;
   if (!drag.started) {
     if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
     drag.started = true;
-    const g = $("ghost"), p = pos[sqIdx(drag.from)];
-    g.textContent = GLYPH[p.toLowerCase()] + "\uFE0E"; g.className = "pc " + (p === p.toUpperCase() ? "w" : "b");
-    g.style.fontSize = ($("board").offsetWidth / 8 * 1.05) + "px"; g.hidden = false;
+    const g = $("ghost"), p = pos[sqIdx(drag.from)], sq = $("board").offsetWidth / 8;
+    if (isChk()) {
+      g.textContent = ""; g.className = "dk " + (p === p.toUpperCase() ? "w" : "b") + (p.toLowerCase() === "k" ? " k" : "");
+      g.style.width = g.style.height = (sq * .95) + "px"; g.style.fontSize = "";
+    } else {
+      g.textContent = GLYPH[p.toLowerCase()] + "\uFE0E"; g.className = "pc " + (p === p.toUpperCase() ? "w" : "b");
+      g.style.width = g.style.height = ""; g.style.fontSize = (sq * 1.05) + "px";
+    }
+    g.hidden = false;
     renderBoard();
   }
   const g = $("ghost"); g.style.left = e.clientX + "px"; g.style.top = e.clientY + "px";
@@ -399,27 +781,32 @@ function onUp(e) {
   const d = drag; drag = null; $("ghost").hidden = true;
   if (d.started) {
     const to = squareFromEvent(e);
-    if (to && to !== d.from && G.legal[d.from] && G.legal[d.from].includes(to)) { tryMove(d.from, to); return; }
-    sel = null;
+    if (isChk()) {
+      if (to && to !== d.from && curPath[0] === d.from && nextSquares(curPath).has(to)) { stepChk(to, true); return; }
+      curPath = []; sel = null;
+    } else {
+      if (to && to !== d.from && G.legal[d.from] && G.legal[d.from].includes(to)) { tryMove(d.from, to, true); return; }
+      sel = null;
+    }
   }
   renderBoard();
 }
 function onCancel(e) { if (drag && e.pointerId === drag.id) { drag = null; $("ghost").hidden = true; renderBoard(); } }
 
-function tryMove(from, to) {
+function tryMove(from, to, dragged) {
   const p = pos[sqIdx(from)];
   const lastRank = to[1] === "8" || to[1] === "1";
-  if (p && p.toLowerCase() === "p" && lastRank) { askPromotion(from, to); return; }
-  sendMove(from, to, "");
+  if (p && p.toLowerCase() === "p" && lastRank) { askPromotion(from, to, dragged); return; }
+  sendMove(from, to, "", dragged);
 }
-function askPromotion(from, to) {
+function askPromotion(from, to, dragged) {
   const box = $("modal").querySelector(".box"); box.textContent = "";
   box.appendChild(el("h3", "", "Во что превратить пешку?"));
   const row = el("div", "promo");
   const white = G.you === "w";
   ["q", "r", "b", "n"].forEach((ch) => {
     const b = el("button"); b.appendChild(el("span", "pc " + (white ? "w" : "b"), GLYPH[ch] + "\uFE0E"));
-    b.onclick = () => { $("modal").hidden = true; sendMove(from, to, ch); };
+    b.onclick = () => { $("modal").hidden = true; sendMove(from, to, ch, dragged); };
     row.appendChild(b);
   });
   box.appendChild(row); $("modal").hidden = false;
@@ -432,28 +819,62 @@ function localMove(from, to, promo) {      // показываем ход сра
   if (low === "k" && Math.abs(t - f) === 2) { const k = t > f; pos[k ? f + 1 : f - 1] = pos[k ? f + 3 : f - 4]; pos[k ? f + 3 : f - 4] = ""; }   // рокировка
   pos[t] = promo ? (p === "P" ? promo.toUpperCase() : promo) : p; pos[f] = "";
 }
-async function sendMove(from, to, promo) {
-  localMove(from, to, promo);
-  pending = true; sel = null; G.legal = {}; G.last = [from, to]; G.check = null;
-  G.turn = G.turn === "w" ? "b" : "w"; haptic(); renderAll();
-  try { applyGame((await api("/api/chess/move", { id: G.id, from, to, promo })).game); }
-  catch (e) {
-    toast(e.message); haptic("err"); pending = false;
-    try { const r = await api("/api/chess/state?id=" + G.id + "&v=-1"); G.version = 0; applyGame(r.game); } catch (e2) {}
+function localCheckers(path) {             // то же для шашек: снимаем побитые, превращаем в дамку
+  let p = pos[sqIdx(path[0])]; const white = p === p.toUpperCase();
+  pos[sqIdx(path[0])] = "";
+  for (let i = 1; i < path.length; i++) {
+    const A = sqIdx(path[i - 1]), B = sqIdx(path[i]);
+    const df = Math.sign((B & 7) - (A & 7)), dr = Math.sign((B >> 3) - (A >> 3));
+    for (let s = A + dr * 8 + df; s !== B; s += dr * 8 + df) {
+      if (pos[s] && (pos[s] === pos[s].toUpperCase()) !== white) pos[s] = "";
+    }
+    if (p.toLowerCase() === "m" && (B >> 3) === (white ? 7 : 0)) p = white ? "K" : "k";
   }
+  pos[sqIdx(path[path.length - 1])] = p;
+}
+function afterOptimistic() { G.legal = {}; G.paths = []; G.capture = false; G.check = null; pending = true; sel = null; curPath = []; }
+async function recover(e) {
+  toast(e.message); haptic("err"); pending = false;
+  try { const r = await api("/api/chess/state?id=" + G.id + "&v=-1"); G.version = 0; applyGame(r.game); } catch (e2) {}
+}
+async function sendMove(from, to, promo, dragged) {
+  const oldP = pos.slice(), mover = G.turn;
+  localMove(from, to, promo);
+  afterOptimistic(); G.last = [from, to];
+  G.turn = G.turn === "w" ? "b" : "w"; shown = G.moves.length + 1; haptic(); renderAll();
+  fxPlay(oldP, pos.slice(), [from, to], mover, !dragged, null);
+  try { applyGame((await api("/api/chess/move", { id: G.id, from, to, promo })).game); }
+  catch (e) { await recover(e); }
+}
+async function sendMoveChk(path, dragged) {
+  const oldP = pos.slice(), mover = G.turn;
+  localCheckers(path);
+  afterOptimistic(); G.last = path.slice();
+  G.turn = G.turn === "w" ? "b" : "w"; shown = G.moves.length + 1; haptic(); renderAll();
+  fxPlay(oldP, pos.slice(), path, mover, !dragged, null);
+  try { applyGame((await api("/api/chess/move", { id: G.id, path })).game); }
+  catch (e) { await recover(e); }
 }
 
 // ---------- запуск ----------
 function markSegs() {
+  document.querySelectorAll("#seg-game button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.game));
   document.querySelectorAll("#seg-color button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.color));
   document.querySelectorAll("#seg-level button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(pref.level)));
+  document.querySelectorAll("#seg-anim button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.anim));
+  $("title").textContent = TITLES[pref.game];
 }
 function savePref() { try { localStorage.setItem("chessPref", JSON.stringify(pref)); } catch (e) {} markSegs(); }
 
 async function init() {
   try { tg.ready(); tg.expand(); tg.disableVerticalSwipes && tg.disableVerticalSwipes(); tg.BackButton.onClick(showLobby); } catch (e) {}
+  document.querySelectorAll("#seg-game button").forEach((b) => { b.onclick = () => { pref.game = b.dataset.v; savePref(); }; });
   document.querySelectorAll("#seg-color button").forEach((b) => { b.onclick = () => { pref.color = b.dataset.v; savePref(); }; });
   document.querySelectorAll("#seg-level button").forEach((b) => { b.onclick = () => { pref.level = +b.dataset.v; savePref(); }; });
+  document.querySelectorAll("#seg-anim button").forEach((b) => { b.onclick = () => { pref.anim = b.dataset.v; savePref(); }; });
+  $("btn-code").onclick = joinByCode;
+  $("code-in").addEventListener("keydown", (e) => { if (e.key === "Enter") joinByCode(); });
+  $("emo-btn").onclick = toggleEmotes; buildTray();
   $("btn-bot").onclick = () => newGame("bot");
   $("btn-pvp").onclick = () => newGame("pvp");
   $("back").onclick = showLobby;
@@ -464,7 +885,7 @@ async function init() {
   board.addEventListener("pointercancel", onCancel);
   board.addEventListener("contextmenu", (e) => e.preventDefault());
 
-  if (!initData) { show("lobby"); $("mine").textContent = "Открой шахматы кнопкой в Telegram-боте."; return; }
+  if (!initData) { show("lobby"); markSegs(); $("mine").textContent = "Открой игру кнопкой в Telegram-боте."; return; }
   let gid = qs.get("g");
   const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
   if (!gid && sp && sp.indexOf("chess_") === 0) gid = sp.slice(6);

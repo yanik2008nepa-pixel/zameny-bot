@@ -30,7 +30,7 @@
   /roomcheck [дата] - диагностика кабинетов на перемене: что бот видит и что отправит по каждой перемене (только для ADMIN_IDS)
   /roomtest [каб.]  - показать пример сообщения «кабинет на перемене» (только для ADMIN_IDS)
   /mykey            - свой статус доступа
-  /chess            - шахматы (мини-приложение): с ботом или с другом; то же в «⚙️ Другое» → «♟ Шахматы»
+  /chess (/checkers) - шахматы и шашки (мини-приложение): с ботом или с другом (по ссылке или коду приглашения); то же в «⚙️ Другое» → «♟ Шахматы и шашки»
 Группы и каналы: бота можно добавить в группу/канал - там он ничего не отвечает, только шлёт уведомления о заменах.
   фото замен        - (только ADMIN_IDS) пришли боту фото листа замен: бот прочитает группу, покажет предпросмотр и по кнопке
                       разошлёт фото + «Пары на дату». Без подписи - на завтра (в сб/вс - на понедельник); подпись «19.12», «пн», «сегодня» задаёт день.
@@ -66,7 +66,7 @@ from telegram.error import BadRequest, ChatMigrated, Forbidden
 from telegram.ext import (Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, TypeHandler, filters)
 
-try:  # шахматы (мини-приложение): нужны файлы chess_engine.py, chess_web.py, chess_app.html рядом и пакет aiohttp
+try:  # шахматы и шашки (мини-приложение): нужны файлы chess_engine.py, checkers_engine.py, chess_web.py, chess_app.html рядом и пакет aiohttp
     import hashlib
     from aiohttp import web as aio_web
     import chess_web
@@ -3998,7 +3998,7 @@ async def kb_sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if context.args and context.args[0].startswith("chess_") and chess_base_url() \
             and re.fullmatch(r"[0-9a-f]{8}", context.args[0][6:]):  # ссылка-приглашение в шахматную партию
-        await update.message.reply_text("♟ Тебя зовут сыграть в шахматы! Нажми кнопку, чтобы присоединиться к партии.",
+        await update.message.reply_text("♟ Тебя зовут сыграть партию в шахматы или шашки! Нажми кнопку, чтобы присоединиться.",
                                         reply_markup=chess_open_markup(context.args[0][6:]))
         return
     DATA["kb"][str(update.effective_user.id)] = KB_VERSION  # /start и так присылает актуальные кнопки
@@ -4970,7 +4970,7 @@ async def photo_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _edit(q, text, None)
 
 
-# ---------- Шахматы (мини-приложение Telegram) ----------
+# ---------- Шахматы и шашки (мини-приложение Telegram) ----------
 # Страница chess_app.html и API живут на том же сервере, что и вебхук (см. serve_with_chess).
 
 CHESS_URL = os.environ.get("CHESS_URL", "").strip()  # если страницу хостите не на Render, а, например, на GitHub Pages
@@ -4998,19 +4998,19 @@ def chess_url(game_id: str = "") -> str:
 
 
 def chess_open_markup(game_id: str = "") -> InlineKeyboardMarkup:
-    label = "♟ Открыть партию" if game_id else "♟ Играть в шахматы"
+    label = "♟ Открыть партию" if game_id else "♟ Шахматы и шашки"
     return InlineKeyboardMarkup([[InlineKeyboardButton(label, web_app=WebAppInfo(url=chess_url(game_id)))]])
 
 
 def chess_menu_row() -> list:
-    return [[InlineKeyboardButton("♟ Шахматы", web_app=WebAppInfo(url=chess_url()))]] if chess_base_url() else []
+    return [[InlineKeyboardButton("♟ Шахматы и шашки", web_app=WebAppInfo(url=chess_url()))]] if chess_base_url() else []
 
 
 async def chess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not chess_base_url():
-        await update.message.reply_text("♟ Шахматы пока не подключены.")
+        await update.message.reply_text("♟ Шахматы и шашки пока не подключены.")
         return
-    await update.message.reply_text("♟ Шахматы: играй с ботом или с другом. Нажми кнопку ниже.",
+    await update.message.reply_text("♟ Шахматы и шашки: играй с ботом или с другом (ссылка или код приглашения). Нажми кнопку ниже.",
                                     reply_markup=chess_open_markup())
 
 
@@ -5097,7 +5097,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL, antispam), group=-2)  # проверка на спам идёт первой
     app.add_handler(TypeHandler(Update, access_gate), group=-1)        # потом проверка ключа доступа
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("chess", chess_cmd))
+    app.add_handler(CommandHandler(["chess", "checkers"], chess_cmd))
     app.add_handler(CommandHandler("subscribe", subscribe_cmd))
     app.add_handler(CommandHandler("unsubscribe", unsubscribe_cmd))
     app.add_handler(CommandHandler("stats", stats_cmd))
@@ -5161,7 +5161,7 @@ def main():
         app.job_queue.run_repeating(access_job, interval=60, first=45)          # конец доступа по ключу
         app.job_queue.run_daily(backup_job, time=dtime(3, 0, tzinfo=TZ))        # копия данных админам
     if CHESS_IMPORT_ERROR:
-        log.warning("Шахматы выключены (%s). Нужны chess_engine.py, chess_web.py, chess_app.html и пакет aiohttp.", CHESS_IMPORT_ERROR)
+        log.warning("Шахматы выключены (%s). Нужны chess_engine.py, checkers_engine.py, chess_web.py, chess_app.html и пакет aiohttp.", CHESS_IMPORT_ERROR)
     else:
         asyncio.run(serve_with_chess(app))
         return
