@@ -195,7 +195,9 @@
   </div>
   <div class="card">
     <h2>Анимации</h2>
-    <div class="seg" id="seg-anim" style="margin:0"><button data-v="on">✨ Вкл</button><button data-v="off">Выкл</button></div>
+    <div class="seg" id="seg-anim"><button data-v="on">✨ Вкл</button><button data-v="off">Выкл</button></div>
+    <h2>Звук</h2>
+    <div class="seg" id="seg-sound" style="margin:0"><button data-v="on">🔊 Вкл</button><button data-v="off">🔇 Выкл</button></div>
   </div>
   <div class="card">
     <h2>Мои партии</h2>
@@ -235,6 +237,25 @@ const PHRASES = [["p0", "Ты у меня получишь"], ["p1", "Ха-ха-
 const EMOJIS = [["e0", "👍"], ["e1", "💪"], ["e2", "🖕"], ["e3", "👎"], ["e4", "🥴"], ["e5", "🫤"], ["e6", "😳"]];
 const COMBOS = [["c0", "🫵🤡"], ["c1", "💪😎"], ["c2", "😳🫵"], ["c3", "👎🤡"]];
 const EMOTE_GAP = 10000;
+const SND_WIN = "john-cena-meme-original_1_2.mp3", SND_LOSE = "ryss.mp3";     // победителю / проигравшему в конце партии
+const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+let sfx = null, sndWarmed = false;
+const sndUrl = (name) => API + "/chess/snd/" + encodeURIComponent(name);
+function playSound(name) {
+  if (!name || pref.sound === "off") return;
+  try {
+    if (!sfx) sfx = new Audio();
+    sfx.muted = false; sfx.src = sndUrl(name); sfx.volume = 0.9;
+    const p = sfx.play(); if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+}
+function unlockSound() {            // браузеры разрешают звук только после первого касания
+  try { if (!sfx) sfx = new Audio(); sfx.muted = true; sfx.src = SILENT; const p = sfx.play(); if (p && p.then) p.then(() => { sfx.pause(); sfx.muted = false; }).catch(() => { sfx.muted = false; }); } catch (e) {}
+}
+function warmSounds() {             // заранее скачиваем два звука конца партии, чтобы они играли без задержки
+  if (sndWarmed || pref.sound === "off") return; sndWarmed = true;
+  [SND_WIN, SND_LOSE].forEach((n) => { try { fetch(sndUrl(n)).catch(() => {}); } catch (e) {} });
+}
 
 let G = null;            // текущая партия (как прислал сервер)
 let pos = [];            // доска для показа: 64 клетки, a1 = 0, буквы FEN или ""
@@ -244,9 +265,10 @@ let shown = 0;           // сколько ходов партии уже отр
 let pollId = 0, pollCtl = null;
 let lastEmoteN = 0, emoteUntil = 0, emoteTimer = 0, lastChaosN = 0, chaosSq = new Set(), chaosTimer = 0;
 const mcount = (g) => (g.mn != null ? g.mn : g.moves.length);
-const pref = { game: "chess", color: "random", level: 2, anim: "on" };
+const pref = { game: "chess", color: "random", level: 2, anim: "on", sound: "on" };
 try { Object.assign(pref, JSON.parse(localStorage.getItem("chessPref") || "{}")); } catch (e) {}
 if (pref.anim !== "off") pref.anim = "on";
+if (pref.sound !== "off") pref.sound = "on";
 if (!TITLES[pref.game]) pref.game = "chess";
 
 // ---------- мелочи ----------
@@ -593,6 +615,7 @@ function applyGame(g) {
     if (g.status === "over" && prev.status !== "over") {
       const won = (g.result === "1-0" && g.you === "w") || (g.result === "0-1" && g.you === "b");
       haptic(won ? "ok" : "err");
+      if (g.result && g.result !== "1/2-1/2") setTimeout(() => playSound(won ? SND_WIN : SND_LOSE), 350);
       if (won && animOn()) setTimeout(() => { if (G && G.id === g.id) confetti(); }, arrived ? 900 : 600);
     }
     else if (g.turn === g.you && prev.turn !== prev.you) haptic();
@@ -602,7 +625,7 @@ function applyGame(g) {
 function openGame(g) {
   sel = null; drag = null; G = null; curPath = []; fxClear(); fxTok++; clearBubbles(); closeEmotes();
   lastChaosN = g.chaos ? g.chaos.n : 0; chaosSq = new Set();
-  applyGame(g); shown = mcount(g); show("game");
+  applyGame(g); shown = mcount(g); show("game"); warmSounds();
   const my = ++pollId;
   if (pollCtl) pollCtl.abort();
   poll(my, g.id);
@@ -735,6 +758,7 @@ function handleChaos(g, firstLoad) {
   const msg = el("div", "chaosmsg"); msg.appendChild(el("div", "", "🌀 Хаос вмешался!"));
   c.changes.forEach((x) => msg.appendChild(el("div", "chl", (x.side === "w" ? "⚪ " : "⚫ ") + GLYPH[x.from.toLowerCase()] + "\uFE0E → " + GLYPH[x.to.toLowerCase()] + "\uFE0E")));
   box.appendChild(msg); haptic();
+  playSound(c.sound);
   setTimeout(() => { msg.classList.add("out"); setTimeout(() => msg.remove(), 400); }, 4200);
   chaosSq = new Set(c.changes.map((x) => x.sq));
   clearTimeout(chaosTimer); chaosTimer = setTimeout(() => { chaosSq = new Set(); if (G && G.id === g.id) renderBoard(); }, 3000);
@@ -906,9 +930,10 @@ function markSegs() {
   document.querySelectorAll("#seg-color button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.color));
   document.querySelectorAll("#seg-level button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(pref.level)));
   document.querySelectorAll("#seg-anim button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.anim));
+  document.querySelectorAll("#seg-sound button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.sound));
   $("title").textContent = TITLES[pref.game];
   $("game-hint").textContent = pref.game === "shashmaty"
-    ? "Шашки и шахматные пешки в одной армии. Бить обязаны шашки, дамки и пешки. Каждые 4 хода 🌀 Хаос случайно превращает по одной шахматной фигуре у каждого. Король появляется только от Хаоса: убьёте короля — победа."
+    ? "Шашки и шахматные пешки в одной армии. Если шашка, дамка или пешка может бить, бить обязательно, но любой фигурой. Каждые 4 хода 🌀 Хаос случайно превращает по одной шахматной фигуре у каждого. Король появляется только от Хаоса: убьёте короля — победа."
     : "";
 }
 function savePref() { try { localStorage.setItem("chessPref", JSON.stringify(pref)); } catch (e) {} markSegs(); }
@@ -919,6 +944,8 @@ async function init() {
   document.querySelectorAll("#seg-color button").forEach((b) => { b.onclick = () => { pref.color = b.dataset.v; savePref(); }; });
   document.querySelectorAll("#seg-level button").forEach((b) => { b.onclick = () => { pref.level = +b.dataset.v; savePref(); }; });
   document.querySelectorAll("#seg-anim button").forEach((b) => { b.onclick = () => { pref.anim = b.dataset.v; savePref(); }; });
+  document.querySelectorAll("#seg-sound button").forEach((b) => { b.onclick = () => { pref.sound = b.dataset.v; savePref(); if (pref.sound === "on") warmSounds(); }; });
+  document.addEventListener("pointerdown", unlockSound, { once: true, capture: true });
   $("btn-code").onclick = joinByCode;
   $("code-in").addEventListener("keydown", (e) => { if (e.key === "Enter") joinByCode(); });
   $("emo-btn").onclick = toggleEmotes; buildTray();

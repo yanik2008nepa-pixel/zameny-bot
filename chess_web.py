@@ -11,6 +11,9 @@ import logging
 import os
 import random
 import secrets
+import shutil
+import tempfile
+import zipfile
 import time
 from collections import defaultdict
 from urllib.parse import parse_qsl
@@ -27,6 +30,39 @@ POLL_SECONDS = 25                      # сколько сервер держи�
 NOTIFY_GAP = 45                        # не чаще раза в N секунд напоминаем о ходе в одной партии
 LEVEL_NAMES = {1: "Новичок", 2: "Любитель", 3: "Сильный"}
 KINDS = ("chess", "checkers", "shashmaty")      # какие игры есть в приложении
+# звуки: файл sounds.zip рядом с ботом (mp3). Победителю в конце партии - WIN_SOUND, проигравшему - LOSE_SOUND,
+# при вмешательстве Хаоса в Шашхматах - случайный из остальных
+SOUNDS_ZIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds.zip")
+SOUND_DIR = os.path.join(tempfile.gettempdir(), "chess_sounds")
+WIN_SOUND, LOSE_SOUND = "john-cena-meme-original_1_2.mp3", "ryss.mp3"
+SOUND_NAMES: set = set()
+CHAOS_SOUNDS: list = []
+
+
+def load_sounds():
+    """Распаковывает sounds.zip во временную папку (оттуда файлы раздаются с поддержкой Range)."""
+    if not os.path.isfile(SOUNDS_ZIP):
+        return
+    try:
+        os.makedirs(SOUND_DIR, exist_ok=True)
+        names = []
+        with zipfile.ZipFile(SOUNDS_ZIP) as z:
+            for info in z.infolist():
+                n = os.path.basename(info.filename)
+                if info.is_dir() or not n.lower().endswith(".mp3"):
+                    continue
+                dest = os.path.join(SOUND_DIR, n)
+                if not os.path.isfile(dest) or os.path.getsize(dest) != info.file_size:
+                    with z.open(info) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                names.append(n)
+        SOUND_NAMES.clear()
+        SOUND_NAMES.update(names)
+        CHAOS_SOUNDS[:] = sorted(n for n in names if n not in (WIN_SOUND, LOSE_SOUND))
+    except Exception:  # noqa: BLE001
+        log.exception("не удалось подготовить звуки")
+
+
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # без похожих символов (0/O, 1/I)
 EMOTE_GAP = 10                         # не чаще одной фразы/эмодзи в N секунд от игрока
 PHRASES = ["Ты у меня получишь", "Ха-ха-ха", "Ты проиграешь", "Хороший ход!", "Давай быстрее", "Ой...", "Это была ошибка", "Сдавайся"]
@@ -150,14 +186,15 @@ class Game:
         self.board.play(m)
 
     # --- шашхматы: Хаос и пропуски хода записываются в тот же список, чтобы партию можно было воспроизвести ---
-    def _do_chaos(self, changes):
+    def _do_chaos(self, changes, live=False):
         b = self.board
         info = [{"sq": sh.sq_name(s), "from": sh.LETTER[o], "to": sh.LETTER[n], "side": "w" if b.b[s] > 0 else "b"} for s, o, n in changes]
         self.moves.append("~" + ",".join(f"{sh.sq_name(s)}{sh.LETTER[o]}{sh.LETTER[n]}" for s, o, n in changes))
         self.sans.append("🌀 " + ", ".join(f"{sh.sq_name(s)} {sh.GLYPH[o]}→{sh.GLYPH[n]}" for s, o, n in changes))
         b.apply_chaos(changes)
         self.chaos_n += 1
-        self.chaos = {"n": self.chaos_n, "changes": info}
+        # звук выбирает сервер, чтобы оба игрока услышали один и тот же (при воспроизведении партии из файла звука нет)
+        self.chaos = {"n": self.chaos_n, "changes": info, "sound": random.choice(CHAOS_SOUNDS) if live and CHAOS_SOUNDS else None}
 
     def _do_pass(self):
         self.moves.append("pass")
@@ -175,7 +212,7 @@ class Game:
             if b.chaos_due():
                 ch = b.random_chaos(random)
                 if ch:
-                    self._do_chaos(ch)
+                    self._do_chaos(ch, live=True)
                 else:
                     b.chaos_done = b.ply
             if b.legal_moves():
@@ -238,6 +275,7 @@ class ChessService:
                  **_ignored):
         """check_access(uid) -> текст отказа или None; notify(uid, text, game_id) - async-функция отправки сообщения."""
         self.token, self.check_access, self.notify, self.path, self.dev = bot_token, check_access, notify, path, dev
+        load_sounds()
         self.bot_username = ""
         self.games: dict = {}
         self._dirty, self._tasks, self._saver = False, set(), None
@@ -758,6 +796,12 @@ def register(app, service: ChessService, html_path: str):
     async def h_mine(request):
         return web.json_response({"games": service.mine(user_of(request))})
 
+    async def h_snd(request):
+        name = request.match_info["name"]
+        if name not in SOUND_NAMES:
+            raise web.HTTPNotFound()
+        return web.FileResponse(os.path.join(SOUND_DIR, name), headers={"Cache-Control": "public, max-age=604800"})
+
     async def h_emote(request):
         return web.json_response({"game": await service.emote(user_of(request), await body_of(request))})
 
@@ -772,3 +816,4 @@ def register(app, service: ChessService, html_path: str):
     app.router.add_post("/api/chess/rematch", h_rematch)
     app.router.add_get("/api/chess/mine", h_mine)
     app.router.add_post("/api/chess/emote", h_emote)
+    app.router.add_get("/chess/snd/{name}", h_snd)
