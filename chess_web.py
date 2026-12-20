@@ -16,6 +16,7 @@ from collections import defaultdict
 from urllib.parse import parse_qsl
 
 import checkers_engine as dr
+import shashmaty_engine as sh
 from chess_engine import Board, PROMO_CHARS, choose_move, sq_index, sq_name, uci
 
 log = logging.getLogger("chess")
@@ -25,7 +26,7 @@ INIT_DATA_MAX_AGE = 2 * 24 * 3600     # сколько суток действу
 POLL_SECONDS = 25                      # сколько сервер держит запрос, ожидая хода соперника
 NOTIFY_GAP = 45                        # не чаще раза в N секунд напоминаем о ходе в одной партии
 LEVEL_NAMES = {1: "Новичок", 2: "Любитель", 3: "Сильный"}
-KINDS = ("chess", "checkers")      # какие игры есть в приложении
+KINDS = ("chess", "checkers", "shashmaty")      # какие игры есть в приложении
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # без похожих символов (0/O, 1/I)
 EMOTE_GAP = 10                         # не чаще одной фразы/эмодзи в N секунд от игрока
 PHRASES = ["Ты у меня получишь", "Ха-ха-ха", "Ты проиграешь", "Хороший ход!", "Давай быстрее", "Ой...", "Это была ошибка", "Сдавайся"]
@@ -81,7 +82,8 @@ class Game:
         self.id, self.mode, self.level = gid, mode, level
         self.kind = kind if kind in KINDS else "chess"
         self.white = self.black = None       # {"id": int, "name": str}; у бота id = 0
-        self.board = dr.Board() if self.kind == "checkers" else Board()
+        self.board = {"checkers": dr.Board, "shashmaty": sh.Board}.get(self.kind, Board)()
+        self.chaos, self.chaos_n = None, 0   # последнее вмешательство Хаоса (шашхматы)
         self.moves, self.sans = [], []       # ходы в виде e2e4 (шашки: c3-d4) и в обычной записи (Nf3, c3:e5)
         self.caps = {"w": [], "b": []}       # что забрал каждый: у белых - чёрные фигуры (строчные), у чёрных - белые (заглавные)
         self.status = "waiting"              # waiting | active | over
@@ -130,6 +132,8 @@ class Game:
         got = []
         if self.kind == "checkers":
             got = ["m" if abs(b.b[sq]) == 1 else "k" for sq in m[1]]
+        elif self.kind == "shashmaty":
+            got = [sh.LETTER[abs(b.b[sq])].lower() for sq in m[1]]
         else:
             f, t, _ = m
             v = b.b[t]
@@ -142,11 +146,50 @@ class Game:
     def _push(self, m):
         self._note_capture(m)
         self.sans.append(self.board.san(m))
-        self.moves.append(dr.uci(m) if self.kind == "checkers" else uci(m))
+        self.moves.append(dr.uci(m) if self.kind == "checkers" else self.board.uci(m) if self.kind == "shashmaty" else uci(m))
         self.board.play(m)
+
+    # --- шашхматы: Хаос и пропуски хода записываются в тот же список, чтобы партию можно было воспроизвести ---
+    def _do_chaos(self, changes):
+        b = self.board
+        info = [{"sq": sh.sq_name(s), "from": sh.LETTER[o], "to": sh.LETTER[n], "side": "w" if b.b[s] > 0 else "b"} for s, o, n in changes]
+        self.moves.append("~" + ",".join(f"{sh.sq_name(s)}{sh.LETTER[o]}{sh.LETTER[n]}" for s, o, n in changes))
+        self.sans.append("🌀 " + ", ".join(f"{sh.sq_name(s)} {sh.GLYPH[o]}→{sh.GLYPH[n]}" for s, o, n in changes))
+        b.apply_chaos(changes)
+        self.chaos_n += 1
+        self.chaos = {"n": self.chaos_n, "changes": info}
+
+    def _do_pass(self):
+        self.moves.append("pass")
+        self.sans.append("пас")
+        self.board.pass_turn()
+
+    def _shash_flow(self):
+        """После хода: победа, вмешательство Хаоса, автоматический пропуск хода."""
+        b = self.board
+        for _ in range(8):
+            oc = b.outcome()
+            if oc:
+                self.status, (self.result, self.reason) = "over", oc
+                return
+            if b.chaos_due():
+                ch = b.random_chaos(random)
+                if ch:
+                    self._do_chaos(ch)
+                else:
+                    b.chaos_done = b.ply
+            if b.legal_moves():
+                return
+            if not b.has_moves(-b.turn):
+                self.status, self.result, self.reason = "over", "1/2-1/2", "stuck"
+                return
+            self._do_pass()
 
     def apply(self, m):
         self._push(m)
+        if self.kind == "shashmaty":
+            self._shash_flow()
+            return
         oc = self.board.outcome()
         if oc:
             self.status, (self.result, self.reason) = "over", oc
@@ -168,6 +211,18 @@ class Game:
         g.status, g.result, g.reason = d["status"], d.get("result"), d.get("reason")
         g.version, g.created, g.updated = d.get("version", 1), d.get("created", time.time()), d.get("updated", time.time())
         for u in d.get("moves", []):
+            if g.kind == "shashmaty":
+                if u == "pass":
+                    g._do_pass()
+                elif u.startswith("~"):
+                    g._do_chaos([(sh.sq_index(x[:2]), sh.TYPE_OF[x[2]], sh.TYPE_OF[x[3]]) for x in u[1:].split(",")])
+                else:
+                    path_s, _, promo_s = u.partition("=")
+                    m = g.board.find_move([sh.sq_index(x) for x in path_s.split("-")], sh.TYPE_OF[promo_s] if promo_s else 0)
+                    if not m:
+                        raise ValueError(f"в партии {g.id} невозможный ход {u}")
+                    g._push(m)
+                continue
             if g.kind == "checkers":
                 m = g.board.find_move([dr.sq_index(x) for x in u.split("-")])
             else:
@@ -281,14 +336,19 @@ class ChessService:
     # ---------- вид партии для игрока ----------
     def view(self, g: Game, uid: int) -> dict:
         b, you = g.board, g.side_of(uid)
-        checkers = g.kind == "checkers"
+        checkers = g.kind in ("checkers", "shashmaty")      # ходы передаём путями клеток
         legal, paths, must_capture = {}, [], False
         if g.status == "active" and you == b.turn and not g.thinking:
             moves = b.legal_moves()
-            if checkers:
+            if g.kind == "shashmaty":
+                must_capture = b.must_capture(moves)
+            elif checkers:
                 must_capture = bool(moves and moves[0][1])
+            if checkers:
                 for path, _, _ in moves:
                     names = [dr.sq_name(s) for s in path]
+                    if names in paths:
+                        continue
                     paths.append(names)
                     lst = legal.setdefault(names[0], [])
                     if names[1] not in lst:
@@ -299,20 +359,25 @@ class ChessService:
                     if sq_name(t) not in lst:
                         lst.append(sq_name(t))
         last = None
-        if g.moves:
-            last = g.moves[-1].split("-") if checkers else [g.moves[-1][:2], g.moves[-1][2:4]]
+        real = [u for u in g.moves if u != "pass" and not u.startswith("~")]
+        if real:
+            last = real[-1].partition("=")[0].split("-") if checkers else [g.moves[-1][:2], g.moves[-1][2:4]]
         out = {
             "id": g.id, "kind": g.kind, "mode": g.mode, "level": g.level, "level_name": LEVEL_NAMES.get(g.level, ""),
             "status": g.status, "version": g.version, "fen": b.fen(), "turn": "w" if b.turn == 1 else "b",
             "you": {1: "w", -1: "b", 0: None}[you],
             "white": g.white["name"] if g.white else None, "black": g.black["name"] if g.black else None,
             "legal": legal, "last": last,
-            "check": None if checkers else (sq_name(b.king[b.turn]) if b.in_check() else None),
+            "check": (sq_name(b.king[b.turn]) if b.in_check() else None) if g.kind == "chess" else
+                     (sh.sq_name(b.b.index(b.turn * sh.KING)) if g.kind == "shashmaty" and b.in_check() else None),
+            "mn": len(real),
             "moves": g.sans, "result": g.result, "reason": g.reason, "thinking": g.thinking,
             "caps": g.caps, "code": g.code if g.status == "waiting" else None, "emote": g.emote_view(),
         }
         if checkers:
             out["paths"], out["capture"] = paths, must_capture
+        if g.kind == "shashmaty":
+            out["chaos"], out["chaos_in"] = g.chaos, b.chaos_in()
         if g.status == "waiting" and self.bot_username:
             out["invite"] = f"https://t.me/{self.bot_username}?start=chess_{g.id}"
         return out
@@ -431,11 +496,14 @@ class ChessService:
         g = self._member(body.get("id"), uid)
         f = t = promo = path = None
         try:
-            if g.kind == "checkers":
+            if g.kind in ("checkers", "shashmaty"):
                 raw = body.get("path")
                 if not isinstance(raw, list) or not 2 <= len(raw) <= 24:
                     raise ValueError("path")
-                path = [dr.sq_index(x) for x in raw]
+                path = [(sh if g.kind == "shashmaty" else dr).sq_index(x) for x in raw]
+                if g.kind == "shashmaty":
+                    pl = str(body.get("promo") or "").upper()
+                    promo = sh.TYPE_OF[pl] if pl else 0
             else:
                 f, t = sq_index(body.get("from")), sq_index(body.get("to"))
                 promo_ch = str(body.get("promo") or "").lower()
@@ -449,6 +517,8 @@ class ChessService:
                 raise ApiError(409, "Сейчас не твой ход.")
             if g.kind == "checkers":
                 m = g.board.find_move(path)
+            elif g.kind == "shashmaty":
+                m = g.board.find_move(path, promo)
             else:
                 m = g.board.find_move(f, t, promo)
                 if not m and promo:                          # лишнее поле promo у обычного хода - игнорируем
@@ -564,7 +634,7 @@ class ChessService:
             await asyncio.sleep(0.4)
             m = None
             try:
-                chooser = dr.choose_move if g.kind == "checkers" else choose_move
+                chooser = {"checkers": dr.choose_move, "shashmaty": sh.choose_move}.get(g.kind, choose_move)
                 m = await asyncio.to_thread(chooser, g.board.copy(), g.level)
             except Exception:  # noqa: BLE001
                 log.exception("шахматы: ошибка поиска хода")
@@ -590,7 +660,11 @@ class ChessService:
             return "Соперник сдался. Ты победил 🎉" if won else "Ты сдался."
         if g.reason == "nomoves":
             return "У соперника не осталось ходов. Ты победил 🎉" if won else "У тебя не осталось ходов. Ты проиграл."
-        names = {"stalemate": "пат", "insufficient": "не хватает фигур для мата",
+        if g.reason == "kingdead":
+            return "Король соперника уничтожен. Ты победил 🎉" if won else "Твой король уничтожен. Ты проиграл."
+        if g.reason == "wipeout":
+            return "Все фигуры соперника уничтожены. Ты победил 🎉" if won else "Все твои фигуры уничтожены. Ты проиграл."
+        names = {"stuck": "ни у кого нет ходов", "noprogress": "слишком долго без взятий", "stalemate": "пат", "insufficient": "не хватает фигур для мата",
                  "fifty": "правило 50 ходов", "repetition": "троекратное повторение",
                  "kings15": "15 ходов одними дамками"}
         return "Ничья: " + names.get(g.reason, "") if draw else ""

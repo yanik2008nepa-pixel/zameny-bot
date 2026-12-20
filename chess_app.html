@@ -123,6 +123,16 @@
     font: inherit; font-size: 18px; letter-spacing: .15em; text-transform: uppercase; text-align: center; }
   input#code-in:focus { outline: none; border-color: var(--btn); }
 
+  /* Хаос */
+  #chaosbox { position: absolute; left: 8px; right: 8px; top: calc(var(--bs) * .3); text-align: center; pointer-events: none; z-index: 6; }
+  .chaosmsg { display: inline-block; background: rgba(88, 28, 135, .94); color: #fff; border-radius: 16px; padding: 10px 18px; font-weight: 700;
+    box-shadow: 0 6px 22px rgba(0,0,0,.45); animation: bubin .4s cubic-bezier(.3,1.6,.5,1); transition: opacity .4s, transform .4s; }
+  .chaosmsg.out { opacity: 0; transform: scale(.9); }
+  .chaosmsg .chl { font-size: 18px; font-weight: 600; margin-top: 4px; }
+  .sq.chaos::before { content: ""; position: absolute; inset: 0; background: rgba(168, 85, 247, .55); animation: chaosflash 1.6s ease-out forwards; z-index: 0; }
+  @keyframes chaosflash { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
+  #moves .chaosmv { color: #a855f7; }
+
   /* код приглашения */
   .codelabel { text-align: center; color: var(--hint); font-size: 13px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
   .codebig { text-align: center; font-size: 38px; font-weight: 800; letter-spacing: .12em; margin-bottom: 12px; padding: 8px; background: var(--card); border-radius: 14px; user-select: all; }
@@ -160,7 +170,9 @@
     <div class="seg" id="seg-game">
       <button data-v="chess">♟ Шахматы</button>
       <button data-v="checkers">🔴 Шашки</button>
+      <button data-v="shashmaty">🌀 Шашхматы</button>
     </div>
+    <div id="game-hint" class="empty" style="margin:-4px 0 10px"></div>
     <h2>Мой цвет</h2>
     <div class="seg" id="seg-color">
       <button data-v="white">⚪ Белые</button>
@@ -197,7 +209,7 @@
 <section id="game" hidden>
   <div id="topbar"><button id="back">‹ Меню</button><button id="emo-btn" hidden>💬</button><div id="status"></div></div>
   <div class="player" id="p-top"><span class="dot"></span><span class="nm"></span><small></small><span class="caps"></span></div>
-  <div id="emo"><div id="bubbles"></div><div id="tray" hidden></div></div>
+  <div id="emo"><div id="chaosbox"></div><div id="bubbles"></div><div id="tray" hidden></div></div>
   <div id="bwrap"><div id="board"></div><div id="fx"></div></div>
   <div class="player" id="p-bot"><span class="dot"></span><span class="nm"></span><small></small><span class="caps"></span></div>
   <div id="moves"></div>
@@ -219,9 +231,9 @@ if (!initData && qs.get("dev")) initData = "dev:" + qs.get("dev") + ":Player" + 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F" };   // у обоих цветов закрашенные фигуры
 const LEVELS = { 1: "Новичок", 2: "Любитель", 3: "Сильный" };
-const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки" };
+const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки", shashmaty: "🌀 Шашхматы" };
 const FILES = "abcdefgh";
-const VAL = { chess: { p: 1, n: 3, b: 3, r: 5, q: 9 }, checkers: { m: 1, k: 3 } };   // для подсчёта «+N» у взятых фигур
+const VAL = { chess: { p: 1, n: 3, b: 3, r: 5, q: 9 }, checkers: { m: 1, k: 3 }, shashmaty: { m: 1, d: 3, p: 1, n: 3, b: 3, r: 5, q: 9 } };   // для подсчёта «+N» у взятых фигур
 const FX = { glyphs: ["✦", "✧", "✶"], colors: ["#ffd84d", "#fff3b0", "#ffb300", "#ff9d3d"], ring: "#ffd84d" };   // частицы при взятии
 const PHRASES = [["p0", "Ты у меня получишь"], ["p1", "Ха-ха-ха"], ["p2", "Ты проиграешь"], ["p3", "Хороший ход!"], ["p4", "Давай быстрее"], ["p5", "Ой..."], ["p6", "Это была ошибка"], ["p7", "Сдавайся"]];
 const EMOJIS = [["e0", "👍"], ["e1", "💪"], ["e2", "🖕"], ["e3", "👎"], ["e4", "🥴"], ["e5", "🫤"], ["e6", "😳"]];
@@ -234,11 +246,12 @@ let sel = null, drag = null, pending = false;
 let curPath = [];        // шашки: уже выбранная часть хода (первая клетка - шашка)
 let shown = 0;           // сколько ходов партии уже отражено на экране (чтобы не анимировать свой ход дважды)
 let pollId = 0, pollCtl = null;
-let lastEmoteN = 0, emoteUntil = 0, emoteTimer = 0;
+let lastEmoteN = 0, emoteUntil = 0, emoteTimer = 0, lastChaosN = 0, chaosSq = new Set(), chaosTimer = 0;
+const mcount = (g) => (g.mn != null ? g.mn : g.moves.length);
 const pref = { game: "chess", color: "random", level: 2, anim: "on" };
 try { Object.assign(pref, JSON.parse(localStorage.getItem("chessPref") || "{}")); } catch (e) {}
 if (pref.anim !== "off") pref.anim = "on";
-if (pref.game !== "chess" && pref.game !== "checkers") pref.game = "chess";
+if (!TITLES[pref.game]) pref.game = "chess";
 
 // ---------- мелочи ----------
 function toast(text) {
@@ -278,13 +291,17 @@ const sqName = (s) => FILES[s & 7] + ((s >> 3) + 1);
 const sqIdx = (n) => (+n[1] - 1) * 8 + FILES.indexOf(n[0]);
 const flipped = () => G && G.you === "b";
 const isChk = () => !!G && G.kind === "checkers";
+const isShash = () => !!G && G.kind === "shashmaty";
+const isPath = () => !!G && (G.kind === "checkers" || G.kind === "shashmaty");    // ходы передаём путями клеток
+const isDisc = (low) => !!G && (G.kind === "checkers" || (G.kind === "shashmaty" && (low === "m" || low === "d")));   // шашка рисуется кружком
+const isCrown = (low) => (G.kind === "checkers" ? low === "k" : low === "d");
 function sqAt(row, col) { return flipped() ? row * 8 + (7 - col) : (7 - row) * 8 + col; }   // клетка по строке/столбцу на экране
 function rc(name) { const s = sqIdx(name); return flipped() ? [s >> 3, 7 - (s & 7)] : [7 - (s >> 3), s & 7]; }   // [строка, столбец] на экране
 const isMine = (p) => p && G.you && (G.you === "w" ? p === p.toUpperCase() : p === p.toLowerCase());
 
 function pieceNode(p) {
   const white = p === p.toUpperCase(), low = p.toLowerCase();
-  if (isChk()) return el("div", "dk " + (white ? "w" : "b") + (low === "k" ? " k" : ""));
+  if (isDisc(low)) return el("div", "dk " + (white ? "w" : "b") + (isCrown(low) ? " k" : ""));
   return el("span", "pc " + (white ? "w" : "b"), GLYPH[low] + "\uFE0E");
 }
 
@@ -301,7 +318,7 @@ function renderBoard() {
   const lastSet = new Set(G.last || []);
   const legal = G.legal || {};
   let targets = new Set();
-  if (isChk()) { if (curPath.length) targets = nextSquares(curPath); }
+  if (isPath()) { if (curPath.length) targets = nextSquares(curPath); }
   else if (sel && legal[sel]) targets = new Set(legal[sel]);
   const mid = new Set(curPath.slice(1));
   for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
@@ -311,7 +328,8 @@ function renderBoard() {
     if (mid.has(name)) d.classList.add("mid");
     if (name === sel) d.classList.add("sel");
     if (G.check === name) d.classList.add("chk");
-    if (targets.has(name)) { d.classList.add("tgt"); if (isChk() ? G.capture : pos[s]) d.classList.add("cap"); }
+    if (chaosSq.has(name)) d.classList.add("chaos");
+    if (targets.has(name)) { d.classList.add("tgt"); if (isChk() ? G.capture : isShash() ? (G.capture || pos[s]) : pos[s]) d.classList.add("cap"); }
     const p = pos[s];
     if (p) {
       const pc = pieceNode(p);
@@ -335,6 +353,10 @@ function resultText() {
     case "fifty": return "Ничья: правило 50 ходов";
     case "repetition": return "Ничья: троекратное повторение";
     case "kings15": return "Ничья: 15 ходов одними дамками";
+    case "kingdead": return won ? "Король соперника уничтожен! Победа 🎉" : "Ваш король уничтожен. Вы проиграли";
+    case "wipeout": return won ? "Все фигуры соперника уничтожены! Победа 🎉" : "Все ваши фигуры уничтожены. Вы проиграли";
+    case "stuck": return "Ничья: ни у кого нет ходов";
+    case "noprogress": return "Ничья: слишком долго без взятий";
   }
   return "Партия окончена";
 }
@@ -346,12 +368,13 @@ function renderStatus() {
   else if (G.thinking) s.textContent = "Бот думает…";
   else if (G.turn === G.you) s.textContent = G.check ? "Шах! Ваш ход" : G.capture ? "Ваш ход — бейте!" : "Ваш ход";
   else s.textContent = G.check ? "Шах сопернику. Ход соперника" : "Ход соперника";
+  if (isShash() && G.status === "active") s.textContent += "  🌀" + G.chaos_in;
 }
 
 // ---------- взятые фигуры (вместо букв и цифр у доски) ----------
 function capGlyph(ch) {
   const white = ch === ch.toUpperCase(), low = ch.toLowerCase();
-  if (isChk()) return el("i", "mini " + (white ? "w" : "b") + (low === "k" ? " k" : ""));
+  if (isDisc(low)) return el("i", "mini " + (white ? "w" : "b") + (isCrown(low) ? " k" : ""));
   return el("span", "cg " + (white ? "w" : "b"), GLYPH[low] + "\uFE0E");
 }
 function capsValue(list) { const v = VAL[G.kind || "chess"]; return list.reduce((a, ch) => a + (v[ch.toLowerCase()] || 0), 0); }
@@ -381,7 +404,13 @@ function renderPlayers() {
 
 function renderMoves() {
   const m = $("moves"); m.textContent = "";
-  G.moves.forEach((san, i) => { m.appendChild(el("b", "", (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + san)); m.appendChild(document.createTextNode(" ")); });
+  let k = 0;        // номер хода считаем только по настоящим ходам (вмешательства Хаоса и пропуски не в счёт)
+  G.moves.forEach((san) => {
+    const special = san.startsWith("🌀") || san === "пас";
+    const b = el("b", special ? "chaosmv" : "", (!special && k % 2 === 0 ? (k / 2 + 1) + ". " : "") + san);
+    if (!special) k++;
+    m.appendChild(b); m.appendChild(document.createTextNode(" "));
+  });
   m.scrollLeft = m.scrollWidth;
 }
 
@@ -512,7 +541,7 @@ async function fxPlay(oldP, newP, path, mover, slide, checkSq) {
     fxSetHidden(last, true);
     const jobs = [];
     // рокировка: вместе с королём едет ладья
-    if (!isChk() && orig.toLowerCase() === "k" && Math.abs(sqIdx(last) - sqIdx(first)) === 2) {
+    if (G.kind === "chess" && orig.toLowerCase() === "k" && Math.abs(sqIdx(last) - sqIdx(first)) === 2) {
       const f = sqIdx(first), t = sqIdx(last), k = t > f, rf = sqName(k ? f + 3 : f - 4), rt = sqName(k ? f + 1 : f - 1);
       const rook = newP[sqIdx(rt)];
       if (rook) {
@@ -542,8 +571,9 @@ async function fxPlay(oldP, newP, path, mover, slide, checkSq) {
   }
   if (tok !== fxTok) return;
   for (const c of rest) { if (slide) hit(c); else burst(c); }
-  if (orig && moving && orig.toLowerCase() !== moving.toLowerCase() && !isChk()) burst(last, 18);     // превращение пешки
-  else if (orig && moving && orig.toLowerCase() === "m" && moving.toLowerCase() === "k") burst(last, 18);   // шашка стала дамкой
+  const lo = orig ? orig.toLowerCase() : "", ln = moving ? moving.toLowerCase() : "";
+  if (G.kind !== "checkers" && lo === "p" && ln !== "p") burst(last, 18);                       // превращение пешки
+  else if (lo === "m" && (ln === "k" || ln === "d") && G.kind !== "chess") burst(last, 18);      // шашка стала дамкой
   if (checkSq) ringAt(checkSq, "#ff3b30");
 }
 
@@ -565,7 +595,7 @@ function applyGame(g) {
   const prev = G && G.id === g.id ? G : null;
   const oldPos = pos.slice();
   G = g; pos = parseFen(g.fen); pending = false;
-  if (g.kind === "checkers") {
+  if (g.kind !== "chess") {
     if (!(curPath.length && (g.paths || []).some((p) => curPath.every((q, i) => p[i] === q)))) { curPath = []; sel = null; }
   } else {
     curPath = [];
@@ -573,8 +603,9 @@ function applyGame(g) {
   }
   renderAll();
   handleEmote(g, !prev);
-  const arrived = !!prev && g.moves.length === shown + 1;   // анимируем только один новый ход (если пропустили несколько - просто показываем позицию)
-  shown = g.moves.length;
+  handleChaos(g, !prev);
+  const arrived = !!prev && mcount(g) === shown + 1;   // анимируем только один новый ход (если пропустили несколько - просто показываем позицию)
+  shown = mcount(g);
   if (arrived) animateArrival(oldPos, g);
   if (prev && g.version > prev.version) {
     if (g.status === "over" && prev.status !== "over") {
@@ -588,7 +619,8 @@ function applyGame(g) {
 
 function openGame(g) {
   sel = null; drag = null; G = null; curPath = []; fxClear(); fxTok++; clearBubbles(); closeEmotes();
-  applyGame(g); shown = g.moves.length; show("game");
+  lastChaosN = g.chaos ? g.chaos.n : 0; chaosSq = new Set();
+  applyGame(g); shown = mcount(g); show("game");
   const my = ++pollId;
   if (pollCtl) pollCtl.abort();
   poll(my, g.id);
@@ -611,7 +643,7 @@ async function poll(my, id) {
 }
 
 async function showLobby() {
-  pollId++; if (pollCtl) pollCtl.abort(); G = null; fxTok++; fxClear(); closeEmotes(); clearBubbles();
+  pollId++; if (pollCtl) pollCtl.abort(); G = null; fxTok++; fxClear(); closeEmotes(); clearBubbles(); $("chaosbox").textContent = ""; chaosSq = new Set();
   document.body.classList.remove("fx");
   show("lobby"); markSegs();
   const box = $("mine");
@@ -622,7 +654,7 @@ async function showLobby() {
     r.games.forEach((g) => {
       const it = el("div", "item");
       const left = el("div");
-      left.appendChild(el("div", "", (g.kind === "checkers" ? "🔴 " : "♟ ") + (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
+      left.appendChild(el("div", "", (g.kind === "checkers" ? "🔴 " : g.kind === "shashmaty" ? "🌀 " : "♟ ") + (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
       left.appendChild(el("small", "", g.status === "waiting" ? "ждёт соперника" : g.my_turn ? "ваш ход" : "ход соперника"));
       it.appendChild(left);
       if (g.my_turn) it.appendChild(el("span", "mine", "ваш ход"));
@@ -642,7 +674,7 @@ async function newGame(mode) {
 }
 function shareInvite() {
   if (!G || !G.invite) return;
-  const text = (G.kind === "checkers" ? "Сыграем в шашки?" : "Сыграем в шахматы?") + (G.code ? " Код приглашения: " + G.code : "");
+  const text = (G.kind === "checkers" ? "Сыграем в шашки?" : G.kind === "shashmaty" ? "Сыграем в Шашхматы?" : "Сыграем в шахматы?") + (G.code ? " Код приглашения: " + G.code : "");
   const url = "https://t.me/share/url?url=" + encodeURIComponent(G.invite) + "&text=" + encodeURIComponent(text);
   try { tg.openTelegramLink(url); return; } catch (e) {}
   try { navigator.clipboard.writeText(G.invite); toast("Ссылка скопирована"); } catch (e) { window.open(url, "_blank"); }
@@ -710,6 +742,24 @@ async function sendEmote(key) {
   catch (e) { toast(e.message); if (e.status !== 429) { emoteUntil = 0; renderEmoteBtn(); } }
 }
 
+// ---------- Хаос (шашхматы) ----------
+function handleChaos(g, firstLoad) {
+  const c = g.chaos;
+  if (!c) { if (firstLoad) lastChaosN = 0; return; }
+  if (firstLoad) { lastChaosN = c.n; return; }
+  if (c.n === lastChaosN) return;
+  lastChaosN = c.n;
+  const box = $("chaosbox"); box.textContent = "";
+  const msg = el("div", "chaosmsg"); msg.appendChild(el("div", "", "🌀 Хаос вмешался!"));
+  c.changes.forEach((x) => msg.appendChild(el("div", "chl", (x.side === "w" ? "⚪ " : "⚫ ") + x.sq + ": " + GLYPH[x.from.toLowerCase()] + "\uFE0E → " + GLYPH[x.to.toLowerCase()] + "\uFE0E")));
+  box.appendChild(msg); haptic();
+  setTimeout(() => { msg.classList.add("out"); setTimeout(() => msg.remove(), 400); }, 4200);
+  chaosSq = new Set(c.changes.map((x) => x.sq));
+  clearTimeout(chaosTimer); chaosTimer = setTimeout(() => { chaosSq = new Set(); if (G && G.id === g.id) renderBoard(); }, 1800);
+  renderBoard();
+  if (animOn()) setTimeout(() => { c.changes.forEach((x) => { ringAt(x.sq, "#a855f7"); burst(x.sq, 10); }); }, 650);
+}
+
 // ---------- вход по коду ----------
 async function joinByCode() {
   const code = $("code-in").value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -732,7 +782,7 @@ function squareFromEvent(e) {
 function onDown(e) {
   if (!G || G.status !== "active" || pending || (e.pointerType === "mouse" && e.button !== 0)) return;
   const name = squareFromEvent(e); if (!name) return;
-  if (isChk()) { onDownChk(e, name); return; }
+  if (isPath()) { onDownChk(e, name); return; }
   const legal = G.legal || {};
   if (sel && legal[sel] && legal[sel].includes(name)) { tryMove(sel, name); return; }
   if (legal[name]) {
@@ -754,7 +804,14 @@ function onDownChk(e, name) {
 function stepChk(name, dragged) {      // шашки: добавляем клетку к ходу; если ход завершён - отправляем
   curPath.push(name);
   const full = (G.paths || []).some((p) => p.length === curPath.length && p.every((q, i) => q === curPath[i]));
-  if (full) { const path = curPath.slice(); curPath = []; sel = null; sendMoveChk(path, dragged); }
+  if (full) {
+    const path = curPath.slice(); curPath = []; sel = null;
+    if (isShash()) {
+      const p = pos[sqIdx(path[0])], end = path[path.length - 1][1];
+      if (p && p.toLowerCase() === "p" && (end === "8" || end === "1")) { askPromotion((ch) => sendMoveShash(path, dragged, ch)); return; }
+      sendMoveShash(path, dragged, "");
+    } else sendMoveChk(path, dragged);
+  }
   else { sel = curPath[0]; haptic(); renderBoard(); }
 }
 function onMove(e) {
@@ -763,8 +820,8 @@ function onMove(e) {
     if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
     drag.started = true;
     const g = $("ghost"), p = pos[sqIdx(drag.from)], sq = $("board").offsetWidth / 8;
-    if (isChk()) {
-      g.textContent = ""; g.className = "dk " + (p === p.toUpperCase() ? "w" : "b") + (p.toLowerCase() === "k" ? " k" : "");
+    if (isDisc(p.toLowerCase())) {
+      g.textContent = ""; g.className = "dk " + (p === p.toUpperCase() ? "w" : "b") + (isCrown(p.toLowerCase()) ? " k" : "");
       g.style.width = g.style.height = (sq * .95) + "px"; g.style.fontSize = "";
     } else {
       g.textContent = GLYPH[p.toLowerCase()] + "\uFE0E"; g.className = "pc " + (p === p.toUpperCase() ? "w" : "b");
@@ -781,7 +838,7 @@ function onUp(e) {
   const d = drag; drag = null; $("ghost").hidden = true;
   if (d.started) {
     const to = squareFromEvent(e);
-    if (isChk()) {
+    if (isPath()) {
       if (to && to !== d.from && curPath[0] === d.from && nextSquares(curPath).has(to)) { stepChk(to, true); return; }
       curPath = []; sel = null;
     } else {
@@ -796,21 +853,21 @@ function onCancel(e) { if (drag && e.pointerId === drag.id) { drag = null; $("gh
 function tryMove(from, to, dragged) {
   const p = pos[sqIdx(from)];
   const lastRank = to[1] === "8" || to[1] === "1";
-  if (p && p.toLowerCase() === "p" && lastRank) { askPromotion(from, to, dragged); return; }
+  if (p && p.toLowerCase() === "p" && lastRank) { askPromotion((ch) => sendMove(from, to, ch, dragged)); return; }
   sendMove(from, to, "", dragged);
 }
-function askPromotion(from, to, dragged) {
+function askPromotion(done) {
   const box = $("modal").querySelector(".box"); box.textContent = "";
   box.appendChild(el("h3", "", "Во что превратить пешку?"));
   const row = el("div", "promo");
   const white = G.you === "w";
   ["q", "r", "b", "n"].forEach((ch) => {
     const b = el("button"); b.appendChild(el("span", "pc " + (white ? "w" : "b"), GLYPH[ch] + "\uFE0E"));
-    b.onclick = () => { $("modal").hidden = true; sendMove(from, to, ch, dragged); };
+    b.onclick = () => { $("modal").hidden = true; done(ch); };
     row.appendChild(b);
   });
   box.appendChild(row); $("modal").hidden = false;
-  $("modal").onclick = (ev) => { if (ev.target === $("modal")) { $("modal").hidden = true; sel = null; renderBoard(); } };
+  $("modal").onclick = (ev) => { if (ev.target === $("modal")) { $("modal").hidden = true; sel = null; curPath = []; renderBoard(); } };
 }
 
 function localMove(from, to, promo) {      // показываем ход сразу, не дожидаясь ответа сервера
@@ -841,16 +898,21 @@ async function sendMove(from, to, promo, dragged) {
   const oldP = pos.slice(), mover = G.turn;
   localMove(from, to, promo);
   afterOptimistic(); G.last = [from, to];
-  G.turn = G.turn === "w" ? "b" : "w"; shown = G.moves.length + 1; haptic(); renderAll();
+  G.turn = G.turn === "w" ? "b" : "w"; shown = mcount(G) + 1; haptic(); renderAll();
   fxPlay(oldP, pos.slice(), [from, to], mover, !dragged, null);
   try { applyGame((await api("/api/chess/move", { id: G.id, from, to, promo })).game); }
+  catch (e) { await recover(e); }
+}
+async function sendMoveShash(path, dragged, promo) {     // шашхматы: ход показываем после ответа сервера (он может вызвать Хаос)
+  pending = true; sel = null; curPath = []; G.legal = {}; G.paths = []; haptic(); renderBoard();
+  try { applyGame((await api("/api/chess/move", { id: G.id, path, promo: promo || "" })).game); }
   catch (e) { await recover(e); }
 }
 async function sendMoveChk(path, dragged) {
   const oldP = pos.slice(), mover = G.turn;
   localCheckers(path);
   afterOptimistic(); G.last = path.slice();
-  G.turn = G.turn === "w" ? "b" : "w"; shown = G.moves.length + 1; haptic(); renderAll();
+  G.turn = G.turn === "w" ? "b" : "w"; shown = mcount(G) + 1; haptic(); renderAll();
   fxPlay(oldP, pos.slice(), path, mover, !dragged, null);
   try { applyGame((await api("/api/chess/move", { id: G.id, path })).game); }
   catch (e) { await recover(e); }
@@ -863,6 +925,9 @@ function markSegs() {
   document.querySelectorAll("#seg-level button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(pref.level)));
   document.querySelectorAll("#seg-anim button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.anim));
   $("title").textContent = TITLES[pref.game];
+  $("game-hint").textContent = pref.game === "shashmaty"
+    ? "Шашки и шахматные пешки в одной армии. Бить обязаны шашки, дамки и пешки. Каждые 4 хода 🌀 Хаос случайно превращает по одной шахматной фигуре у каждого. Король появляется только от Хаоса: убьёте короля — победа."
+    : "";
 }
 function savePref() { try { localStorage.setItem("chessPref", JSON.stringify(pref)); } catch (e) {} markSegs(); }
 
