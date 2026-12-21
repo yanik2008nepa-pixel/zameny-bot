@@ -15,6 +15,15 @@
     --btn-text: var(--tg-theme-button-text-color, #ffffff);
     --light: #f0d9b5;
     --dark: #b58863;
+    --sel: rgba(20, 160, 255, .45);
+    --tgt: rgba(0, 0, 0, .25);
+    --bshadow: 0 2px 10px rgba(0,0,0,.25);
+    --pw: #fff; --pw-sh: 0 0 2px #000, 0 0 2px #000, 0 0 3px #000, 0 1px 1px #000;
+    --pb: #151515; --pb-sh: 0 0 1px rgba(255,255,255,.55);
+    --dkw: radial-gradient(circle at 35% 30%, #fff, #ece4d2 55%, #c4b99e);
+    --dkb: radial-gradient(circle at 35% 30%, #707070, #2d2d2d 55%, #0f0f0f);
+    --ringw: rgba(0,0,0,.2); --ringb: rgba(255,255,255,.18);
+    --crown: #d9a40f;
     --bs: min(calc(100vw - 16px), calc(100vh - 300px), 560px);
   }
   @supports (height: 100dvh) { :root { --bs: min(calc(100vw - 16px), calc(100dvh - 300px), 560px); } }
@@ -54,22 +63,23 @@
   #bwrap { width: var(--bs); height: var(--bs); margin: 0 auto; position: relative; }
   #board { width: 100%; height: 100%; display: grid; grid-template-columns: repeat(8, 1fr);
     grid-template-rows: repeat(8, 1fr); touch-action: none; user-select: none; -webkit-user-select: none;
-    border-radius: 6px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.25); position: relative; }
+    border-radius: 6px; overflow: hidden; box-shadow: var(--bshadow); position: relative; }
   #fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: 6px; z-index: 5; }
   .sq { position: relative; display: flex; align-items: center; justify-content: center; }
   .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
-  .sq.sel::before { content: ""; position: absolute; inset: 0; background: rgba(20, 160, 255, .45); }
+  .sq.sel::before { content: ""; position: absolute; inset: 0; background: var(--sel); }
   .sq.chk::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, rgba(255,0,0,.85) 0%, rgba(255,0,0,0) 72%); }
-  .sq.tgt::after { content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%; background: rgba(0, 0, 0, .25); }
-  .sq.tgt.cap::after { width: 88%; height: 88%; background: none; border: 5px solid rgba(0, 0, 0, .25); }
+  .sq.tgt::after { content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%; background: var(--tgt); }
+  .sq.tgt.cap::after { width: 88%; height: 88%; background: none; border: 5px solid var(--tgt); }
   /* шашки */
   .dk { position: relative; z-index: 1; width: 80%; height: 80%; border-radius: 50%; pointer-events: none;
     display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 3px rgba(0,0,0,.5); }
-  .dk::before { content: ""; position: absolute; inset: 13%; border-radius: 50%; border: 2px solid rgba(0,0,0,.2); }
-  .dk.w { background: radial-gradient(circle at 35% 30%, #fff, #ece4d2 55%, #c4b99e); }
-  .dk.b { background: radial-gradient(circle at 35% 30%, #707070, #2d2d2d 55%, #0f0f0f); }
-  .dk.b::before { border-color: rgba(255,255,255,.18); }
-  .dk.k::after { content: "♛︎"; position: relative; font-size: calc(var(--bs) / 8 * .44); line-height: 1; color: #d9a40f;
+  .dk::before { content: ""; position: absolute; inset: 13%; border-radius: 50%; border: 2px solid; }
+  .dk.w { background: var(--dkw); }
+  .dk.b { background: var(--dkb); }
+  .dk.w::before { border-color: var(--ringw); }
+  .dk.b::before { border-color: var(--ringb); }
+  .dk.k::after { content: "♛︎"; position: relative; font-size: calc(var(--bs) / 8 * .44); line-height: 1; color: var(--crown);
     text-shadow: 0 1px 1px rgba(0,0,0,.65), 0 0 3px rgba(255,220,100,.5); }
   .ghosted { opacity: .25; }
   .sq.mid::before { content: ""; position: absolute; inset: 0; background: rgba(20, 160, 255, .3); }
@@ -88,8 +98,8 @@
   .mini.k::after { content: "♛︎"; position: absolute; inset: 0; font-size: 10px; line-height: 15px; text-align: center; color: #d9a40f; }
   .pc { position: relative; z-index: 1; font-size: calc(var(--bs) / 8 * .8); line-height: 1; pointer-events: none;
     font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", "DejaVu Sans", sans-serif; }
-  .pc.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px #000, 0 1px 1px #000; }
-  .pc.b { color: #151515; text-shadow: 0 0 1px rgba(255,255,255,.55); }
+  .pc.w { color: var(--pw); text-shadow: var(--pw-sh); }
+  .pc.b { color: var(--pb); text-shadow: var(--pb-sh); }
   .pc.ghosted { opacity: .25; }
   #ghost { position: fixed; z-index: 50; pointer-events: none; transform: translate(-50%, -62%); line-height: 1;
     filter: drop-shadow(0 4px 4px rgba(0,0,0,.45)); }
@@ -105,6 +115,43 @@
   .fxconf { position: absolute; z-index: 6; top: -6%; width: 7px; height: 12px; border-radius: 2px; pointer-events: none; }
   @keyframes chkpulse { 0%, 100% { opacity: .55; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.12); } }
   body.fx .sq.chk::before { animation: chkpulse .9s ease-in-out infinite; }
+  /* темы доски */
+  body[data-theme="vice"] { --light: #ffb3e6; --dark: #6a2c9e; --sel: rgba(0, 255, 230, .5); --tgt: rgba(0, 255, 230, .55);
+    --bshadow: 0 0 14px #ff4fd8, 0 0 34px rgba(0, 229, 255, .55);
+    --pw: #7ff3ff; --pw-sh: 0 0 2px #0a3550, 0 0 3px #0a3550, 0 0 7px rgba(0, 229, 255, .9);
+    --pb: #2a0d52; --pb-sh: 0 0 2px #ff7ad9, 0 0 4px #ff7ad9, 0 0 7px rgba(255, 79, 216, .8);
+    --dkw: radial-gradient(circle at 35% 30%, #eaffff, #5ee6f5 55%, #1d9bc0);
+    --dkb: radial-gradient(circle at 35% 30%, #ff8fe0, #c0158f 55%, #5a0a47);
+    --ringw: rgba(0, 70, 110, .4); --ringb: rgba(255, 255, 255, .35); --crown: #ffe14d; }
+  body[data-theme="white"] { --light: #ffffff; --dark: #c7ccd4; --sel: rgba(36, 129, 204, .4); --tgt: rgba(0, 0, 0, .22);
+    --bshadow: 0 2px 12px rgba(0,0,0,.22), 0 0 0 2px #aeb4bd;
+    --pw: #ffffff; --pw-sh: 0 0 2px #4b5563, 0 0 2px #4b5563, 0 1px 2px #4b5563;
+    --pb: #3b424d; --pb-sh: none;
+    --dkw: radial-gradient(circle at 35% 30%, #ffffff, #f1f3f6 60%, #cfd5dd);
+    --dkb: radial-gradient(circle at 35% 30%, #7b8494, #3b424d 60%, #1f242b);
+    --ringw: rgba(0, 0, 0, .14); --crown: #e0a800; }
+  body[data-theme="black"] { --light: #565656; --dark: #242424; --sel: rgba(255, 214, 10, .38); --tgt: rgba(255, 255, 255, .3);
+    --bshadow: 0 2px 12px rgba(0,0,0,.5), 0 0 0 2px #0d0d0d;
+    --pw: #f4f4f4; --pw-sh: 0 0 2px #000, 0 0 3px #000, 0 1px 1px #000;
+    --pb: #0b0b0b; --pb-sh: 0 0 2px #fff, 0 0 3px rgba(255,255,255,.8);
+    --dkw: radial-gradient(circle at 35% 30%, #ffffff, #dedede 55%, #a9a9a9);
+    --dkb: radial-gradient(circle at 35% 30%, #4a4a4a, #151515 55%, #000);
+    --ringw: rgba(0, 0, 0, .25); --ringb: rgba(255, 255, 255, .45); --crown: #ffd60a; }
+  body[data-theme="forest"] { --light: #eeeed2; --dark: #769656; --sel: rgba(255, 235, 59, .5);
+    --pb: #1b1b1b; }
+  body[data-theme="ocean"] { --light: #dee3e6; --dark: #8ca2ad; --sel: rgba(0, 120, 255, .4);
+    --pb: #14222b; --dkb: radial-gradient(circle at 35% 30%, #5f7a8a, #1f3340 55%, #0a141a); }
+
+  .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .th { border: 2px solid transparent; background: var(--bg); border-radius: 12px; padding: 8px 4px; color: var(--text); font: inherit; font-size: 13px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; transition: transform .12s; }
+  .th:active { transform: scale(.95); }
+  .th.on { border-color: var(--btn); font-weight: 600; }
+  .sw { position: relative; width: 46px; height: 46px; border-radius: 8px; overflow: hidden;
+    background: conic-gradient(var(--l) 25%, var(--d) 0 50%, var(--l) 0 75%, var(--d) 0); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .sw i { position: absolute; width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  .sw i.a { left: 6px; top: 6px; } .sw i.c { right: 6px; bottom: 6px; }
+
   /* плавность, как в Duolingo / chess.com */
   .btn, .seg button, .item { transition: transform .12s ease, opacity .15s ease, background .2s ease; }
   .btn:active, .seg button:active, .item:active { transform: scale(.96); }
@@ -194,10 +241,12 @@
     <div class="row"><input id="code-in" maxlength="9" autocomplete="off" autocapitalize="characters" placeholder="КОД"><button class="btn" id="btn-code">Войти</button></div>
   </div>
   <div class="card">
+    <h2>Тема доски</h2>
+    <div class="themes" id="theme-box"></div>
+  </div>
+  <div class="card">
     <h2>Анимации</h2>
-    <div class="seg" id="seg-anim"><button data-v="on">✨ Вкл</button><button data-v="off">Выкл</button></div>
-    <h2>Звук</h2>
-    <div class="seg" id="seg-sound" style="margin:0"><button data-v="on">🔊 Вкл</button><button data-v="off">🔇 Выкл</button></div>
+    <div class="seg" id="seg-anim" style="margin:0"><button data-v="on">✨ Вкл</button><button data-v="off">Выкл</button></div>
   </div>
   <div class="card">
     <h2>Мои партии</h2>
@@ -265,10 +314,32 @@ let shown = 0;           // сколько ходов партии уже отр
 let pollId = 0, pollCtl = null;
 let lastEmoteN = 0, emoteUntil = 0, emoteTimer = 0, lastChaosN = 0, chaosSq = new Set(), chaosTimer = 0;
 const mcount = (g) => (g.mn != null ? g.mn : g.moves.length);
-const pref = { game: "chess", color: "random", level: 2, anim: "on", sound: "on" };
+const pref = { game: "chess", color: "random", level: 2, anim: "on", sound: "on", theme: "classic" };
 try { Object.assign(pref, JSON.parse(localStorage.getItem("chessPref") || "{}")); } catch (e) {}
 if (pref.anim !== "off") pref.anim = "on";
-if (pref.sound !== "off") pref.sound = "on";
+pref.sound = "on";      // звук всегда включён (переключателя нет)
+// темы доски: l/d - клетки, w/b - цвет фигур (для значка); сами цвета заданы в CSS (body[data-theme])
+const THEMES = {
+  classic: { name: "Классика", l: "#f0d9b5", d: "#b58863", w: "#ffffff", b: "#2d2d2d" },
+  vice:    { name: "Vice", l: "#ffb3e6", d: "#6a2c9e", w: "#5ee6f5", b: "#c0158f" },
+  white:   { name: "Белая", l: "#ffffff", d: "#c7ccd4", w: "#ffffff", b: "#3b424d" },
+  black:   { name: "Чёрная", l: "#565656", d: "#242424", w: "#f4f4f4", b: "#0b0b0b" },
+  forest:  { name: "Лес", l: "#eeeed2", d: "#769656", w: "#ffffff", b: "#1b1b1b" },
+  ocean:   { name: "Океан", l: "#dee3e6", d: "#8ca2ad", w: "#ffffff", b: "#1f3340" },
+};
+if (!THEMES[pref.theme]) pref.theme = "classic";
+function applyTheme() { document.body.dataset.theme = pref.theme; }
+function renderThemes() {
+  const box = $("theme-box"); box.textContent = "";
+  Object.entries(THEMES).forEach(([key, t]) => {
+    const b = el("button", "th" + (key === pref.theme ? " on" : ""));
+    const sw = el("span", "sw"); sw.style.setProperty("--l", t.l); sw.style.setProperty("--d", t.d);
+    const a = el("i", "a"), c = el("i", "c"); a.style.background = t.w; c.style.background = t.b; sw.appendChild(a); sw.appendChild(c);
+    b.appendChild(sw); b.appendChild(el("span", "", t.name));
+    b.onclick = () => { pref.theme = key; savePref(); applyTheme(); renderThemes(); haptic(); };
+    box.appendChild(b);
+  });
+}
 if (!TITLES[pref.game]) pref.game = "chess";
 
 // ---------- мелочи ----------
@@ -930,7 +1001,6 @@ function markSegs() {
   document.querySelectorAll("#seg-color button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.color));
   document.querySelectorAll("#seg-level button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(pref.level)));
   document.querySelectorAll("#seg-anim button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.anim));
-  document.querySelectorAll("#seg-sound button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.sound));
   $("title").textContent = TITLES[pref.game];
   $("game-hint").textContent = pref.game === "shashmaty"
     ? "Шашки и шахматные пешки в одной армии. Если шашка, дамка или пешка может бить, бить обязательно, но любой фигурой. Каждые 4 хода 🌀 Хаос случайно превращает по одной шахматной фигуре у каждого. Король появляется только от Хаоса: убьёте короля — победа."
@@ -944,8 +1014,8 @@ async function init() {
   document.querySelectorAll("#seg-color button").forEach((b) => { b.onclick = () => { pref.color = b.dataset.v; savePref(); }; });
   document.querySelectorAll("#seg-level button").forEach((b) => { b.onclick = () => { pref.level = +b.dataset.v; savePref(); }; });
   document.querySelectorAll("#seg-anim button").forEach((b) => { b.onclick = () => { pref.anim = b.dataset.v; savePref(); }; });
-  document.querySelectorAll("#seg-sound button").forEach((b) => { b.onclick = () => { pref.sound = b.dataset.v; savePref(); if (pref.sound === "on") warmSounds(); }; });
   document.addEventListener("pointerdown", unlockSound, { once: true, capture: true });
+  applyTheme(); renderThemes();
   $("btn-code").onclick = joinByCode;
   $("code-in").addEventListener("keydown", (e) => { if (e.key === "Enter") joinByCode(); });
   $("emo-btn").onclick = toggleEmotes; buildTray();
