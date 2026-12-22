@@ -346,6 +346,7 @@ function renderThemes() {
   });
 }
 if (!TITLES[pref.game]) pref.game = "chess";
+if (TITLES[qs.get("game")]) pref.game = qs.get("game");     // открыли из меню «Игры» бота
 
 // ---------- мелочи ----------
 function toast(text) {

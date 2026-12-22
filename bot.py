@@ -93,10 +93,11 @@ API = "https://cloud-api.yandex.net/v1/disk/public/resources"
 DAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 SKIP = {"√", "✓"}  # значок "как выше"
 MENU_BUTTON = "⚙️ Другое"
-KB_VERSION = 2   # номер раскладки нижних кнопок: увеличь, когда меняешь KEYBOARD, и бот обновит кнопки у всех
+GAMES_BUTTON = "🎮 Игры"
+KB_VERSION = 3   # номер раскладки нижних кнопок: увеличь, когда меняешь KEYBOARD, и бот обновит кнопки у всех
 QUICK_BUTTON = "⚡ Быстро"   # открывает 3 кнопки: Замены, Пары завтра, Пары сегодня
 KEYBOARD = ReplyKeyboardMarkup(
-    [["Есть ли замены?", QUICK_BUTTON], [MENU_BUTTON]], resize_keyboard=True, is_persistent=True
+    [["Есть ли замены?", QUICK_BUTTON], [GAMES_BUTTON, MENU_BUTTON]], resize_keyboard=True, is_persistent=True
 )  # кнопки внизу; Расписание, Уведомления и Помощь спрятаны в меню «Другое»
 MENU_BACK = "menu:o"        # callback_data кнопки «Назад»: возвращает в меню «Другое»
 BACK_LABEL = "↩️ Назад"
@@ -2762,7 +2763,6 @@ def menu_markup(chat_id: int = 0) -> InlineKeyboardMarkup:
         [B("🔔 Звонки", callback_data="menu:b")],
         [B("🔔 Уведомления", callback_data="menu:n")],
         [B(f"🔀 Сравнение с расписанием: {'вкл' if get_cmp(chat_id) else 'выкл'}", callback_data="menu:c")],
-        *chess_menu_row(),
         [B("🆘 Помощь", callback_data="menu:h")],
         [B("✖️ Закрыть", callback_data="menu:x")],
     ])
@@ -5019,11 +5019,26 @@ def pvz_url() -> str:
     return ext + "/pvz/" if ext and PVZ_DIR else ""
 
 
-def chess_menu_row() -> list:
-    rows = [[InlineKeyboardButton("♟ Шахматы и шашки", web_app=WebAppInfo(url=chess_url()))]] if chess_base_url() else []
+def games_markup() -> InlineKeyboardMarkup:
+    """Меню «🎮 Игры»: все мини-игры."""
+    rows = []
+    if chess_base_url():
+        url = chess_url()
+        def game(label, kind):
+            return InlineKeyboardButton(label, web_app=WebAppInfo(url=url + ("&" if "?" in url else "?") + "game=" + kind))
+        rows += [[game("♟ Шахматы", "chess"), game("🔴 Шашки", "checkers")],
+                 [game("🌀 Шашхматы", "shashmaty"), game("🚢 Морской бой", "sea")],
+                 [game("🔫 Рулетка", "rou"), game("💣 Сапёр", "mines")]]
     if pvz_url():
         rows.append([InlineKeyboardButton("🧟 Plants vs Zombies", web_app=WebAppInfo(url=pvz_url()))])
-    return rows
+    rows.append([InlineKeyboardButton("✖️ Закрыть", callback_data="menu:x")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def games_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Кнопка «🎮 Игры» или /games."""
+    AWAIT_TIME.pop(update.effective_chat.id, None)
+    await update.message.reply_text("🎮 Игры — выбирай:", reply_markup=games_markup())
 
 
 async def pvz_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5176,6 +5191,8 @@ def main():
     app.add_handler(MessageHandler(filters.Regex(r"(?i)^\W*быстро\W*$"), quick_button))  # кнопка «⚡ Быстро»
     app.add_handler(MessageHandler(filters.Regex(r"(?i)^\W*другое\W*$"), menu_button))  # кнопка «⚙️ Другое»
     app.add_handler(CommandHandler("menu", menu_button))
+    app.add_handler(MessageHandler(filters.Regex(r"(?i)^\W*игры\W*$"), games_button))  # кнопка «🎮 Игры»
+    app.add_handler(CommandHandler("games", games_button))
     app.add_handler(MessageHandler(filters.Regex(r"(?i)^\s*(🔔\s*)?уведомлен"), toggle_sub))
     app.add_handler(MessageHandler(filters.Regex(r"^\s*\d{1,2}(\s*[:.\-]\s*\d{2})?\s*$") & _AwaitTime(), time_input))  # время текстом
     app.add_handler(MessageHandler(filters.Regex(r"(?i)^\s*есть ли замен"), check_changes))
