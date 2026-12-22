@@ -11,7 +11,7 @@ body.rou #bwrap, body.rou .player { display:none }
 #rou .gun { display:block; width:100%; transition:transform .45s cubic-bezier(.3,1.4,.5,1) }
 #rou .gun.up { transform:rotate(-90deg) scale(.72) } #rou .gun.down { transform:rotate(90deg) scale(.72) }
 #rou .gun.kick { animation:kick .35s } #rou .ham { transform-origin:262px 72px; transition:transform .15s } #rou .gun.cock .ham { transform:rotate(-24deg) }
-#rou .trg { transition:translate .1s } #rou .gun.pull .trg { translate:-14px 4px } #rou .gun.spin .fl { animation:fl .14s ease-out 1 } @keyframes fl { 50% { transform:translateY(-14px) } }
+#rou .trg { transition:translate .1s } #rou .gun.pull .trg { translate:-14px 4px } #rou .gun.spin .fl { animation:fl .14s ease-out 1 } @keyframes fl { 50% { transform:translateY(-14px) } } #rou .gun.roll .fl { animation:roll .12s linear 9 } @keyframes roll { to { transform:translateY(-120px) } }
 #rou .tg { display:grid; grid-template-columns:1fr 1fr; gap:8px } #rou .tg button.on { background:#8b2c1d; border-color:#ffcf6b }
 #rou .info, #rou .msg { text-align:center; margin:4px 0; font-size:14px } #rou .msg { min-height:42px; font-weight:700; font-size:16px }
 #rou .b { display:grid; grid-template-columns:1fr 1fr 1.3fr; font-size:13px; gap:8px; margin-top:8px }
@@ -71,7 +71,7 @@ function build() {
   box.querySelectorAll("[data-t]").forEach((b) => { b.onclick = () => { target = b.dataset.t; sync(); }; });
   box.querySelectorAll("[data-a]").forEach((b) => { b.onclick = () => {
     audio(); const gun = box.querySelector(".gun"), a = b.dataset.a;
-    if (a === "cyl") { spinDrum(); [0, 1, 2, 3, 4].forEach((i) => tone(800, .04, .15, "square", i * .09)); }
+    if (a === "cyl") { spinDrum("roll"); [0, 1, 2, 3, 4].forEach((i) => tone(800, .04, .15, "square", i * .09)); }
     else if (a === "ham") { cocked = true; gun.classList.add("cock"); tone(420, .07, .3, "square"); }
     else if (!cocked) toast("Сначала взведите молоток.");
     else { cocked = false; gun.classList.add("pull"); shoot(target); }
@@ -79,8 +79,8 @@ function build() {
   box.querySelector(".mute").onclick = () => { try { localStorage.setItem("rouMute", muted() ? "0" : "1"); } catch (e) {} audio(); ambience(true); sync(); };
   box.addEventListener("pointerdown", audio);
 }
-function spinDrum() { const g = box.querySelector(".gun"); g.classList.remove("spin"); void g.getBoundingClientRect(); g.classList.add("spin"); }
-function rest() { box.querySelector(".gun").classList.remove("up", "down", "kick", "cock", "pull", "spin"); cocked = false; }
+function spinDrum(kind = "spin") { const g = box.querySelector(".gun"); g.classList.remove("spin", "roll"); void g.getBoundingClientRect(); g.classList.add(kind); }
+function rest() { box.querySelector(".gun").classList.remove("up", "down", "kick", "cock", "pull", "spin", "roll"); cocked = false; }
 const later = (fn, ms) => timers.push(setTimeout(() => { if (box) fn(); }, ms));
 // События идут по очереди: следующий выстрел не сбивает позу после предыдущего
 function event(x, mine) {
