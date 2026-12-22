@@ -65,6 +65,23 @@ def random_fleet(rng=random):
     raise RuntimeError("не удалось расставить корабли")
 
 
+def valid_fleet(g) -> bool:
+    """Расстановка игрока: все корабли на месте, прямые, не касаются друг друга даже углами."""
+    if not isinstance(g, list) or len(g) != 64 or any(type(v) is not int or not 0 <= v <= len(FLEET) for v in g):
+        return False
+    for sid, length in enumerate(FLEET, 1):
+        cells = [i for i, v in enumerate(g) if v == sid]
+        if len(cells) != length:
+            return False
+        step = 1 if cells[-1] // SIZE == cells[0] // SIZE else SIZE
+        if cells != [cells[0] + step * k for k in range(length)]:
+            return False
+        for c in cells:
+            if any(g[ny * SIZE + nx] not in (0, sid) for nx, ny in _neighbors(c % SIZE, c // SIZE)):
+                return False
+    return True
+
+
 class SeaEngine:
     kind = "sea"
 
@@ -103,6 +120,12 @@ class SeaEngine:
             if self.phase != "setup" or self.ready[side]:
                 raise GameError("Расстановку уже нельзя менять.")
             self.ships[side] = random_fleet(self.rng)
+        elif t == "place":
+            if self.phase != "setup" or self.ready[side]:
+                raise GameError("Расстановку уже нельзя менять.")
+            if not valid_fleet(a.get("ships")):
+                raise GameError("Так корабли расставить нельзя.")
+            self.ships[side] = list(a["ships"])
         elif t == "ready":
             if self.phase != "setup":
                 raise GameError("Партия уже идёт.")

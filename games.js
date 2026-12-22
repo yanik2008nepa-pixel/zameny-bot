@@ -12,7 +12,7 @@ body.xg #bwrap, body.xg .player { display:none }
 #xg .m .grid, #xg .grid.m { background:#666 } #xg .m .c { background:#b9c0c8; color:#123 } #xg .m .c.o { background:#eee } #xg .m .c.boom { background:#e33 }
 #xg .row { display:flex; gap:8px; margin:8px 0 } #xg .row .btn { flex:1 }`;
 const COLORS = ["", "#1565c0", "#2e7d32", "#c62828", "#4527a0", "#8d4a00", "#00838f", "#222", "#555"];
-let box = null, flagMode = false, lastN = 0, timer = 0, busy = false, gid = null;
+let draft = null, vert = false, box = null, flagMode = false, lastN = 0, timer = 0, busy = false, gid = null;
 
 async function act(a) {
   if (busy || !G || G.status !== "active") return;
@@ -28,16 +28,40 @@ function grid(cols, n, paint, cls) {
 }
 function button(parent, text, cls, fn) { const b = el("button", "btn " + cls, text); b.onclick = fn; parent.appendChild(b); }
 
+// ручная расстановка: корабли по очереди (3, 2, 2, 1, 1, 1); касание ставит, касание по кораблю убирает
+const FLEET = [3, 2, 2, 1, 1, 1];
+function place() {
+  const next = FLEET.findIndex((_, k) => !draft.includes(k + 1));
+  box.appendChild(el("h4", "", next < 0 ? "Все корабли на месте" : `Поставьте корабль из ${FLEET[next]} клет. (нажмите на начало)`));
+  box.appendChild(grid(8, 64, (c, i) => {
+    if (draft[i]) c.classList.add("ship");
+    c.onclick = () => {
+      if (draft[i]) { const id = draft[i]; draft = draft.map((v) => (v === id ? 0 : v)); return sync(); }
+      if (next < 0) return;
+      const x = i % 8, y = Math.floor(i / 8);
+      const cells = Array.from({ length: FLEET[next] }, (_, k) => [x + (vert ? 0 : k), y + (vert ? k : 0)]);
+      const ok = cells.every(([a, b]) => a < 8 && b < 8 && [-1, 0, 1].every((p) => [-1, 0, 1].every((q) => a + p < 0 || a + p > 7 || b + q < 0 || b + q > 7 || !draft[(b + q) * 8 + a + p])));
+      if (!ok) return toast("Сюда не помещается: корабли не должны касаться.");
+      cells.forEach(([a, b]) => { draft[b * 8 + a] = next + 1; }); haptic(); sync();
+    };
+  }));
+  const r = el("div", "row"); box.appendChild(r);
+  button(r, vert ? "↕ Вертикально" : "↔ Горизонтально", "ghost", () => { vert = !vert; sync(); });
+  button(r, "Отмена", "ghost", () => { draft = null; sync(); });
+  if (next < 0) button(r, "Сохранить", "", async () => { const ships = draft; await act({ t: "place", ships }); draft = null; sync(); });
+}
 function sea(e) {
   const mine = G.you === "w" ? 1 : -1, last = e.last, fresh = last && last.n !== lastN;
   const at = (i, byMe) => fresh && (last.by === mine) === byMe && last.y * 8 + last.x === i;
   const mark = (c, v) => { if (v === 1) { c.classList.add("miss"); c.textContent = "•"; } if (v === 2) { c.classList.add("hit"); c.textContent = "🔥"; } if (v === 3) { c.classList.add("sunk"); c.textContent = "✖"; } };
   const own = (c, i) => { if (e.own[i]) c.classList.add("ship"); mark(c, e.enemy_shots[i]); if (at(i, false)) c.classList.add("new"); };
+  if (e.phase !== "setup" || e.ready.me) draft = null;
+  if (draft) return place();
   if (e.phase === "setup") {
     box.appendChild(el("h4", "", "🚢 Твой флот"));
     box.appendChild(grid(8, 64, own));
     if (e.ready.me) box.appendChild(el("h4", "", "Готово! Ждём соперника…"));
-    else { const r = el("div", "row"); box.appendChild(r); button(r, "🎲 Переставить", "ghost", () => act({ t: "shuffle" })); button(r, "✅ Готов", "", () => act({ t: "ready" })); }
+    else { const r = el("div", "row"); box.appendChild(r); button(r, "🎲 Переставить", "ghost", () => act({ t: "shuffle" })); button(r, "✅ Готов", "", () => act({ t: "ready" })); button(box, "✍️ Расставить самому", "ghost", () => { draft = Array(64).fill(0); sync(); }); }
     return;
   }
   const my = G.status === "active" && G.turn === G.you;
@@ -80,7 +104,7 @@ function sync() {
   clearInterval(timer);
   if (!box) { box = el("div"); box.id = "xg"; $("bwrap").before(box); }
   box.textContent = ""; document.body.classList.add("xg");
-  if (gid !== G.id) { gid = G.id; flagMode = false; lastN = G.eng && G.eng.last ? G.eng.last.n : 0; }
+  if (gid !== G.id) { gid = G.id; draft = null; flagMode = false; lastN = G.eng && G.eng.last ? G.eng.last.n : 0; }
   if (G.status === "waiting" || !G.eng) return;
   if (G.kind === "sea") { sea(G.eng); lastN = G.eng.last ? G.eng.last.n : 0; if (G.status === "active" && G.eng.phase === "setup") $("status").textContent = "Расстановка кораблей"; }
   else { mines(G.eng); if (G.status === "active") $("status").textContent = G.mode === "solo" ? "Сапёр" : "Кто быстрее?"; }
