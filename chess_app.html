@@ -211,10 +211,13 @@
   <h1 id="title">♟ Шахматы</h1>
   <div class="card">
     <h2>Игра</h2>
-    <div class="seg" id="seg-game">
+    <div class="seg" id="seg-game" style="flex-wrap:wrap">
       <button data-v="chess">♟ Шахматы</button>
       <button data-v="checkers">🔴 Шашки</button>
       <button data-v="shashmaty">🌀 Шашхматы</button>
+      <button data-v="rou">🔫 Рулетка</button>
+      <button data-v="sea">🚢 Морской бой</button>
+      <button data-v="mines">💣 Сапёр</button>
     </div>
     <div id="game-hint" class="empty" style="margin:-4px 0 10px"></div>
     <h2>Мой цвет</h2>
@@ -267,6 +270,8 @@
 <div id="toast" hidden></div>
 <div id="ghost" class="pc" hidden></div>
 
+<script src="/chess/roulette.js?v=1"></script>
+<script src="/chess/games.js?v=1"></script>
 <script>
 "use strict";
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -278,7 +283,7 @@ if (!initData && qs.get("dev")) initData = "dev:" + qs.get("dev") + ":Player" + 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F" };   // у обоих цветов закрашенные фигуры
 const LEVELS = { 1: "Новичок", 2: "Любитель", 3: "Сильный" };
-const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки", shashmaty: "🌀 Шашхматы" };
+const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки", shashmaty: "🌀 Шашхматы", rou: "🔫 Рулетка", sea: "🚢 Морской бой", mines: "💣 Сапёр" };
 const FILES = "abcdefgh";
 const VAL = { chess: { p: 1, n: 3, b: 3, r: 5, q: 9 }, checkers: { m: 1, k: 3 }, shashmaty: { m: 1, d: 3, p: 1, n: 3, b: 3, r: 5, q: 9 } };   // для подсчёта «+N» у взятых фигур
 const FX = { glyphs: ["✦", "✧", "✶"], colors: ["#ffd84d", "#fff3b0", "#ffb300", "#ff9d3d"], ring: "#ffd84d" };   // частицы при взятии
@@ -291,7 +296,7 @@ const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAA
 let sfx = null, sndWarmed = false;
 const sndUrl = (name) => API + "/chess/snd/" + encodeURIComponent(name);
 function playSound(name) {
-  if (!name || pref.sound === "off") return;
+  if (!name || pref.sound === "off" || (G && G.kind === "rou" && Roulette.muted())) return;
   try {
     if (!sfx) sfx = new Audio();
     sfx.muted = false; sfx.src = sndUrl(name); sfx.volume = 0.9;
@@ -432,6 +437,11 @@ function resultText() {
   const you = G.you, w = G.result === "1-0" ? "w" : G.result === "0-1" ? "b" : null;
   const won = w && w === you;
   switch (G.reason) {
+    case "fleet": return won ? "Флот соперника потоплен! 🎉" : "Ваш флот потоплен";
+    case "cleared": return "Поле разминировано! 🎉";
+    case "boom": return "Взрыв! 💥";
+    case "mines": case "time": case "opened": return won ? "Вы победили! 🎉" : G.result === "1/2-1/2" ? "Ничья" : "Соперник победил";
+    case "hp": return won ? "Соперник выбыл. Победа! 🎉" : "HP на нуле. Вы проиграли";
     case "checkmate": return won ? "Мат! Вы победили 🎉" : "Мат. Вы проиграли";
     case "nomoves": return won ? "Победа! У соперника нет ходов 🎉" : "У вас нет ходов. Вы проиграли";
     case "resign": return won ? "Соперник сдался. Победа! 🎉" : "Вы сдались";
@@ -505,7 +515,10 @@ function renderActions() {
   } else if (G.status === "active") {
     btn("🏳️ Сдаться", "ghost", () => ask("Сдаться в этой партии?", resign));
   } else {
-    btn("🔁 Реванш", "", rematch);
+    const r = (G.rematch || {}).state;
+    if (r === "offered") { btn("✅ Принять реванш", "", () => answerRematch(true)); btn("Отказаться", "ghost", () => answerRematch(false)); }
+    else if (r === "waiting") btn("⏳ Ждём соперника… Отменить", "ghost", () => answerRematch(false));
+    else { if (r === "declined") a.appendChild(el("div", "empty", "Соперник отказался от реванша.")); btn("🔁 Реванш", "", rematch); }
     btn("В меню", "ghost", showLobby);
   }
 }
@@ -513,6 +526,8 @@ function renderActions() {
 function renderAll() {
   document.body.classList.toggle("fx", animOn());
   renderStatus(); renderPlayers(); renderBoard(); renderActions(); renderEmoteBtn();
+  Roulette.sync();
+  Extra.sync();
 }
 
 // ---------- платные анимации ----------
@@ -677,6 +692,7 @@ function applyGame(g) {
     if (!(sel && g.legal && g.legal[sel])) sel = null;
   }
   renderAll();
+  if (prev && g.rematch && g.rematch.state === "started" && !(prev.rematch && prev.rematch.state === "started")) { followRematch(g.rematch.game); return; }
   handleEmote(g, !prev);
   handleChaos(g, !prev);
   const arrived = !!prev && mcount(g) === shown + 1;   // анимируем только один новый ход (если пропустили несколько - просто показываем позицию)
@@ -704,7 +720,6 @@ function openGame(g) {
 
 async function poll(my, id) {
   while (my === pollId) {
-    if (G.status === "over") return;
     pollCtl = new AbortController();
     try {
       const r = await api("/api/chess/state?id=" + encodeURIComponent(id) + "&v=" + G.version, null, pollCtl.signal);
@@ -719,7 +734,8 @@ async function poll(my, id) {
 }
 
 async function showLobby() {
-  pollId++; if (pollCtl) pollCtl.abort(); G = null; fxTok++; fxClear(); closeEmotes(); clearBubbles(); $("chaosbox").textContent = ""; chaosSq = new Set();
+  if (G && G.status === "over" && G.rematch && /offered|waiting/.test(G.rematch.state)) api("/api/chess/rematch/answer", { id: G.id, accept: false }).catch(() => {});
+  pollId++; if (pollCtl) pollCtl.abort(); G = null; fxTok++; fxClear(); closeEmotes(); clearBubbles(); Roulette.close(); Extra.close(); $("chaosbox").textContent = ""; chaosSq = new Set();
   document.body.classList.remove("fx");
   show("lobby"); markSegs();
   const box = $("mine");
@@ -730,7 +746,7 @@ async function showLobby() {
     r.games.forEach((g) => {
       const it = el("div", "item");
       const left = el("div");
-      left.appendChild(el("div", "", (g.kind === "checkers" ? "🔴 " : g.kind === "shashmaty" ? "🌀 " : "♟ ") + (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
+      left.appendChild(el("div", "", (g.kind === "checkers" ? "🔴 " : g.kind === "shashmaty" ? "🌀 " : g.kind === "rou" ? "🔫 " : g.kind === "sea" ? "🚢 " : g.kind === "mines" ? "💣 " : "♟ ") + (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
       left.appendChild(el("small", "", g.status === "waiting" ? "ждёт соперника" : g.my_turn ? "ваш ход" : "ход соперника"));
       it.appendChild(left);
       if (g.my_turn) it.appendChild(el("span", "mine", "ваш ход"));
@@ -742,7 +758,7 @@ async function showLobby() {
 
 // ---------- действия ----------
 async function newGame(mode) {
-  const body = { mode, kind: pref.game, color: pref.color, level: +pref.level };
+  const body = { mode: pref.game === "mines" && mode === "bot" ? "solo" : mode, kind: pref.game, color: pref.color, level: +pref.level };
   try {
     const r = await api("/api/chess/new", body);
     openGame(r.game);
@@ -763,7 +779,13 @@ async function resign() {
   } catch (e) { toast(e.message); }
 }
 async function rematch() {
-  try { openGame((await api("/api/chess/rematch", { id: G.id })).game); } catch (e) { toast(e.message); }
+  try { applyGame((await api("/api/chess/rematch", { id: G.id })).game); } catch (e) { toast(e.message); }
+}
+async function answerRematch(accept) {
+  try { applyGame((await api("/api/chess/rematch/answer", { id: G.id, accept })).game); } catch (e) { toast(e.message); }
+}
+async function followRematch(id) {
+  try { openGame((await api("/api/chess/state?id=" + id + "&v=-1")).game); } catch (e) { toast(e.message); }
 }
 
 // ---------- фразы и эмодзи (над доской) ----------
@@ -1002,6 +1024,9 @@ function markSegs() {
   document.querySelectorAll("#seg-level button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(pref.level)));
   document.querySelectorAll("#seg-anim button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.anim));
   $("title").textContent = TITLES[pref.game];
+  const m = pref.game === "mines";
+  $("btn-bot").textContent = m ? "💣 Играть одному" : "🤖 Играть с ботом";
+  document.querySelectorAll("#seg-level button").forEach((b, i) => { b.textContent = (m ? ["Лёгкий", "Средний", "Сложный"] : ["Новичок", "Любитель", "Сильный"])[i]; });
   $("game-hint").textContent = pref.game === "shashmaty"
     ? "Шашки и шахматные пешки в одной армии. Если шашка, дамка или пешка может бить, бить обязательно, но любой фигурой. Каждые 4 хода 🌀 Хаос случайно превращает по одной шахматной фигуре у каждого. Король появляется только от Хаоса: убьёте короля — победа."
     : "";

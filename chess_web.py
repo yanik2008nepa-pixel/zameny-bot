@@ -19,6 +19,7 @@ from collections import defaultdict
 from urllib.parse import parse_qsl
 
 import checkers_engine as dr
+import games_extra as gx
 import shashmaty_engine as sh
 from chess_engine import Board, PROMO_CHARS, choose_move, sq_index, sq_name, uci
 
@@ -29,7 +30,8 @@ INIT_DATA_MAX_AGE = 2 * 24 * 3600     # сколько суток действу
 POLL_SECONDS = 25                      # сколько сервер держит запрос, ожидая хода соперника
 NOTIFY_GAP = 45                        # не чаще раза в N секунд напоминаем о ходе в одной партии
 LEVEL_NAMES = {1: "Новичок", 2: "Любитель", 3: "Сильный"}
-KINDS = ("chess", "checkers", "shashmaty")      # какие игры есть в приложении
+KINDS = ("chess", "checkers", "shashmaty", "sea", "rou", "mines")      # какие игры есть в приложении
+EXTRA = ("sea", "rou", "mines")      # игры без шахматной доски: морской бой, русская рулетка, сапёр (движки в games_extra.py)
 # звуки: файл sounds.zip рядом с ботом (mp3). Победителю в конце партии - WIN_SOUND, проигравшему - LOSE_SOUND,
 # при вмешательстве Хаоса в Шашхматах - случайный из остальных
 SOUNDS_ZIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds.zip")
@@ -118,7 +120,13 @@ class Game:
         self.id, self.mode, self.level = gid, mode, level
         self.kind = kind if kind in KINDS else "chess"
         self.white = self.black = None       # {"id": int, "name": str}; у бота id = 0
-        self.board = {"checkers": dr.Board, "shashmaty": sh.Board}.get(self.kind, Board)()
+        self.eng = None                      # движок игр из EXTRA (у них нет шахматной доски)
+        if self.kind == "mines":
+            self.eng = gx.MinesEngine(level)
+        elif self.kind in EXTRA:
+            self.eng = gx.ENGINES[self.kind]()
+        self.board = self.eng or {"checkers": dr.Board, "shashmaty": sh.Board}.get(self.kind, Board)()
+        self.rematch, self.rematch_declined, self.next_id = None, None, None      # рукопожатие реванша (не сохраняется)
         self.chaos, self.chaos_n = None, 0   # последнее вмешательство Хаоса (шашхматы)
         self.moves, self.sans = [], []       # ходы в виде e2e4 (шашки: c3-d4) и в обычной записи (Nf3, c3:e5)
         self.caps = {"w": [], "b": []}       # что забрал каждый: у белых - чёрные фигуры (строчные), у чёрных - белые (заглавные)
@@ -144,7 +152,17 @@ class Game:
     def player(self, side: int):
         return self.white if side == 1 else self.black
 
+    def bot_side(self) -> int:
+        return 1 if self.white and self.white["id"] == 0 else -1 if self.black and self.black["id"] == 0 else 0
+
     def is_bot_turn(self) -> bool:
+        if self.eng is not None:
+            if self.status != "active" or self.mode != "bot" or self.eng.outcome():
+                return False
+            bs = self.bot_side()
+            if self.kind == "sea" and self.eng.phase == "setup":
+                return bool(bs) and not self.eng.ready[bs]
+            return bool(bs) and self.board.turn == bs and getattr(self.eng, "phase", "play") == "play"
         p = self.player(self.board.turn)
         return self.status == "active" and self.mode == "bot" and bool(p) and p["id"] == 0
 
@@ -238,7 +256,8 @@ class Game:
     def dump(self) -> dict:
         return {"id": self.id, "mode": self.mode, "level": self.level, "kind": self.kind, "code": self.code, "white": self.white, "black": self.black,
                 "moves": self.moves, "status": self.status, "result": self.result, "reason": self.reason,
-                "version": self.version, "created": self.created, "updated": self.updated}
+                "version": self.version, "created": self.created, "updated": self.updated,
+                "eng": self.eng.dump() if self.eng is not None else None}
 
     @classmethod
     def load(cls, d: dict) -> "Game":
@@ -247,6 +266,10 @@ class Game:
         g.code = d.get("code", "")
         g.status, g.result, g.reason = d["status"], d.get("result"), d.get("reason")
         g.version, g.created, g.updated = d.get("version", 1), d.get("created", time.time()), d.get("updated", time.time())
+        if g.kind in EXTRA:
+            g.eng = gx.ENGINES[g.kind].load(d["eng"])
+            g.board = g.eng
+            return g
         for u in d.get("moves", []):
             if g.kind == "shashmaty":
                 if u == "pass":
@@ -372,7 +395,38 @@ class ChessService:
         return {"id": int(user["id"]), "name": _short_name(user)}
 
     # ---------- вид партии для игрока ----------
+    @staticmethod
+    def _rematch_view(g: Game, uid: int):
+        if g.status != "over":
+            return None
+        if g.next_id:
+            return {"state": "started", "game": g.next_id}
+        if g.rematch:
+            return {"state": "waiting" if g.rematch["by"] == uid else "offered"}
+        if g.rematch_declined and g.rematch_declined["by"] != uid:
+            return {"state": "declined"}
+        return {"state": "none"}
+
+    def _view_extra(self, g: Game, uid: int) -> dict:
+        you = g.side_of(uid)
+        out = {
+            "id": g.id, "kind": g.kind, "mode": g.mode, "level": g.level,
+            "level_name": (gx.MINE_NAMES if g.kind == "mines" else LEVEL_NAMES).get(g.level, ""),
+            "status": g.status, "version": g.version, "fen": "8/8/8/8/8/8/8/8 w", "turn": "w" if g.board.turn == 1 else "b",
+            "you": {1: "w", -1: "b", 0: None}[you],
+            "white": g.white["name"] if g.white else None, "black": g.black["name"] if g.black else None,
+            "legal": {}, "last": None, "check": None, "mn": 0, "moves": [], "caps": {"w": [], "b": []},
+            "result": g.result, "reason": g.reason, "thinking": g.thinking,
+            "code": g.code if g.status == "waiting" else None, "emote": g.emote_view(),
+            "rematch": self._rematch_view(g, uid), "eng": g.eng.view(you) if you else None,
+        }
+        if g.status == "waiting" and self.bot_username:
+            out["invite"] = f"https://t.me/{self.bot_username}?start=chess_{g.id}"
+        return out
+
     def view(self, g: Game, uid: int) -> dict:
+        if g.eng is not None:
+            return self._view_extra(g, uid)
         b, you = g.board, g.side_of(uid)
         checkers = g.kind in ("checkers", "shashmaty")      # ходы передаём путями клеток
         legal, paths, must_capture = {}, [], False
@@ -411,6 +465,7 @@ class ChessService:
             "mn": len(real),
             "moves": g.sans, "result": g.result, "reason": g.reason, "thinking": g.thinking,
             "caps": g.caps, "code": g.code if g.status == "waiting" else None, "emote": g.emote_view(),
+            "rematch": self._rematch_view(g, uid),
         }
         if checkers:
             out["paths"], out["capture"] = paths, must_capture
@@ -438,11 +493,11 @@ class ChessService:
     # ---------- действия ----------
     async def new_game(self, user: dict, body: dict) -> dict:
         mode = body.get("mode")
-        if mode not in ("bot", "pvp"):
-            raise ApiError(400, "Неизвестный режим игры.")
         kind = body.get("kind", "chess")
         if kind not in KINDS:
             raise ApiError(400, "Неизвестная игра.")
+        if mode not in (("solo", "pvp") if kind == "mines" else ("bot", "pvp")):
+            raise ApiError(400, "Неизвестный режим игры.")
         self._cleanup()
         if self._active_count(user["id"]) >= MAX_ACTIVE_PER_USER:
             raise ApiError(400, "Слишком много незаконченных партий. Закончи или сдай старые.")
@@ -464,6 +519,10 @@ class ChessService:
             g.white = me
         else:
             g.black = me
+        if mode == "solo":                                  # сапёр в одиночку
+            g.white, g.black, g.status = me, None, "active"
+            g.black = None
+            g.eng._solo = True
         if mode == "bot":
             bot = {"id": 0, "name": "Бот"}
             if side == 1:
@@ -471,6 +530,8 @@ class ChessService:
             else:
                 g.white = bot
             g.status = "active"
+            if g.kind == "sea":
+                g.eng.bot_act(-side, level)                 # бот сразу расставил корабли и готов
         self.games[gid] = g
         self._dirty = True
         self._start_bot(g)
@@ -514,7 +575,7 @@ class ChessService:
         uid = user["id"]
         g.polls[uid] += 1
         try:
-            if version == g.version and g.status != "over":
+            if version == g.version:
                 fut = asyncio.get_running_loop().create_future()
                 g.waiters.append(fut)
                 try:
@@ -532,6 +593,8 @@ class ChessService:
     async def move(self, user: dict, body: dict) -> dict:
         uid = user["id"]
         g = self._member(body.get("id"), uid)
+        if g.eng is not None:
+            raise ApiError(400, "В этой игре ходы делаются другим способом.")
         f = t = promo = path = None
         try:
             if g.kind in ("checkers", "shashmaty"):
@@ -573,6 +636,35 @@ class ChessService:
                 await self._notify(g, opp["id"], "🏁 " + self.result_text(g, opp["id"]), force=True)
             else:
                 await self._notify(g, opp["id"], f"♟ {user['name']} сходил ({g.sans[-1]}). Твой ход!")
+        else:
+            self._start_bot(g)
+        return self.view(g, uid)
+
+    async def act(self, user: dict, body: dict) -> dict:
+        """Действие в морском бое, русской рулетке и сапёре (выстрел, «готов», нажатие на клетку...)."""
+        uid = user["id"]
+        g = self._member(body.get("id"), uid)
+        a = body.get("a")
+        if g.eng is None or not isinstance(a, dict):
+            raise ApiError(400, "Непонятное действие.")
+        async with g.lock:
+            if g.status != "active":
+                raise ApiError(409, "Партия уже закончена." if g.status == "over" else "Ждём соперника.")
+            side = g.side_of(uid)
+            try:
+                g.eng.act(side, a)
+            except gx.GameError as e:
+                raise ApiError(409, str(e))
+            oc = g.eng.outcome()
+            if oc:
+                g.finish(*oc)
+            self._touch(g)
+            opp = g.player(-side)
+        if g.mode == "pvp" and opp:
+            if g.status == "over":
+                await self._notify(g, opp["id"], "🏁 " + self.result_text(g, opp["id"]), force=True)
+            elif g.kind != "mines" and g.board.turn == -side and getattr(g.eng, "phase", "play") == "play":
+                await self._notify(g, opp["id"], f"{'🎯' if g.kind == 'sea' else '🔫'} {user['name']} сходил. Твой ход!")
         else:
             self._start_bot(g)
         return self.view(g, uid)
@@ -629,24 +721,67 @@ class ChessService:
             await self._notify(g, opp["id"], f"🏳️ {user['name']} сдался. Ты победил!", force=True)
         return self.view(g, uid)
 
-    async def rematch(self, user: dict, gid) -> dict:
-        uid = user["id"]
-        old = self._member(gid, uid)
-        if old.status != "over":
-            raise ApiError(409, "Сначала закончи эту партию.")
-        if self._active_count(uid) >= MAX_ACTIVE_PER_USER:
-            raise ApiError(400, "Слишком много незаконченных партий.")
+    def _make_rematch(self, old: Game) -> Game:
         g = Game(secrets.token_hex(4), old.mode, old.level, old.kind)
-        g.white, g.black = old.black, old.white           # меняем цвета
-        g.status = "active"
+        if old.mode == "solo":
+            g.white, g.status = old.white, "active"
+            g.eng._solo = True
+        else:
+            g.white, g.black = old.black, old.white           # меняем цвета
+            g.status = "active"
+            if g.kind == "sea" and old.mode == "bot":
+                g.eng.bot_act(g.bot_side(), g.level)
         self.games[g.id] = g
         self._dirty = True
-        if old.mode == "pvp":
-            opp = g.player(-g.side_of(uid))
-            await self._notify(g, opp["id"], f"🔁 {user['name']} предлагает реванш.", force=True)
-        else:
-            self._start_bot(g)
-        return self.view(g, uid)
+        old.next_id, old.rematch, old.rematch_declined = g.id, None, None
+        old.bump()
+        return g
+
+    async def rematch(self, user: dict, gid) -> dict:
+        """Просьба о реванше. С ботом и в одиночку - сразу новая партия; с человеком - предложение, которое второй принимает или отклоняет."""
+        uid = user["id"]
+        old = self._member(gid, uid)
+        async with old.lock:
+            if old.status != "over":
+                raise ApiError(409, "Сначала закончи эту партию.")
+            if old.next_id:                                      # повторное нажатие: новая партия уже создана
+                return self.view(old, uid)
+            if old.mode != "pvp":
+                if self._active_count(uid) >= MAX_ACTIVE_PER_USER:
+                    raise ApiError(400, "Слишком много незаконченных партий.")
+                g = self._make_rematch(old)
+                self._start_bot(g)
+                return self.view(old, uid)
+            opp = old.player(-old.side_of(uid))
+            if old.rematch and old.rematch["by"] != uid:         # соперник уже предложил - это согласие
+                g = self._make_rematch(old)
+                self._dirty = True
+                return self.view(old, uid)
+            if not old.rematch:
+                old.rematch, old.rematch_declined = {"by": uid, "ts": time.time()}, None
+                old.bump()
+                notify = True
+            else:
+                notify = False                                   # моё предложение уже висит
+        if notify and opp:
+            await self._notify(old, opp["id"], f"🔁 {user['name']} предлагает реванш.", force=True)
+        return self.view(old, uid)
+
+    async def rematch_answer(self, user: dict, body: dict) -> dict:
+        """Ответ на предложение реванша: accept=True - принять, False - отказаться (или отменить своё предложение / уйти из комнаты)."""
+        uid = user["id"]
+        old = self._member(body.get("id"), uid)
+        async with old.lock:
+            if old.status != "over" or old.next_id or not old.rematch:
+                return self.view(old, uid)
+            mine_offer = old.rematch["by"] == uid
+            if body.get("accept") and not mine_offer:
+                self._make_rematch(old)
+            else:
+                old.rematch = None
+                old.rematch_declined = None if mine_offer else {"by": uid, "ts": time.time()}
+                old.bump()
+        return self.view(old, uid)
 
     def mine(self, user: dict) -> list:
         uid = user["id"]
@@ -658,7 +793,7 @@ class ChessService:
             opp = g.player(-side)
             out.append({"id": g.id, "kind": g.kind, "mode": g.mode, "level_name": LEVEL_NAMES.get(g.level, ""),
                         "opponent": opp["name"] if opp else None, "status": g.status,
-                        "my_turn": g.status == "active" and g.board.turn == side, "color": "w" if side == 1 else "b"})
+                        "my_turn": g.status == "active" and (g.kind == "mines" or g.board.turn == side), "color": "w" if side == 1 else "b"})
         return out
 
     # ---------- бот и уведомления ----------
@@ -667,7 +802,33 @@ class ChessService:
             g.thinking = True
             self._spawn(self._bot_turn(g))
 
+    async def _bot_turn_extra(self, g: Game):
+        """Бот в морском бою и рулетке: делает выстрел за выстрелом, пока ход у него (после каждого - обновление для игрока)."""
+        try:
+            for _ in range(80):
+                await asyncio.sleep(1.1 if g.kind == "sea" else 1.5)
+                async with g.lock:
+                    if not g.is_bot_turn():
+                        break
+                    side = g.bot_side()
+                    try:
+                        g.eng.bot_act(side, g.level)
+                    except gx.GameError:
+                        log.exception("бот: недопустимое действие")
+                        break
+                    oc = g.eng.outcome()
+                    if oc:
+                        g.finish(*oc)
+                    self._touch(g)
+                    if g.status != "active" or g.board.turn != side:
+                        break
+        finally:
+            g.thinking = False
+            self._touch(g)
+
     async def _bot_turn(self, g: Game):
+        if g.eng is not None:
+            return await self._bot_turn_extra(g)
         try:
             await asyncio.sleep(0.4)
             m = None
@@ -698,6 +859,14 @@ class ChessService:
             return "Соперник сдался. Ты победил 🎉" if won else "Ты сдался."
         if g.reason == "nomoves":
             return "У соперника не осталось ходов. Ты победил 🎉" if won else "У тебя не осталось ходов. Ты проиграл."
+        if g.reason == "fleet":
+            return "Все корабли соперника потоплены. Ты победил 🎉" if won else "Твой флот потоплен. Ты проиграл."
+        if g.reason == "hp":
+            return "Соперник выбыл. Ты победил 🎉" if won else "У тебя не осталось HP. Ты проиграл."
+        if g.reason in ("cleared", "mines", "time", "opened") and not draw:
+            return "Ты победил 🎉" if won else "Ты проиграл."
+        if g.reason == "boom":
+            return "Ты подорвался на мине."
         if g.reason == "kingdead":
             return "Король соперника уничтожен. Ты победил 🎉" if won else "Твой король уничтожен. Ты проиграл."
         if g.reason == "wipeout":
@@ -796,6 +965,12 @@ def register(app, service: ChessService, html_path: str):
     async def h_mine(request):
         return web.json_response({"games": service.mine(user_of(request))})
 
+    async def h_act(request):
+        return web.json_response({"game": await service.act(user_of(request), await body_of(request))})
+
+    async def h_rematch_answer(request):
+        return web.json_response({"game": await service.rematch_answer(user_of(request), await body_of(request))})
+
     async def h_snd(request):
         name = request.match_info["name"]
         if name not in SOUND_NAMES:
@@ -816,4 +991,14 @@ def register(app, service: ChessService, html_path: str):
     app.router.add_post("/api/chess/rematch", h_rematch)
     app.router.add_get("/api/chess/mine", h_mine)
     app.router.add_post("/api/chess/emote", h_emote)
+    app.router.add_post("/api/chess/act", h_act)
+    async def h_js(request):
+        return web.FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), "roulette.js"), headers={"Cache-Control": "no-cache"})
+
+    app.router.add_get("/chess/roulette.js", h_js)
+    async def h_games(request):
+        return web.FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), "games.js"), headers={"Cache-Control": "no-cache"})
+
+    app.router.add_get("/chess/games.js", h_games)
+    app.router.add_post("/api/chess/rematch/answer", h_rematch_answer)
     app.router.add_get("/chess/snd/{name}", h_snd)

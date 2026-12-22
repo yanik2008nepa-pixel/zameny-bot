@@ -1,0 +1,517 @@
+"""Новые игры: морской бой, русская рулетка и сапёр. Только стандартная библиотека Python.
+
+У каждой игры есть «движок» с одинаковым набором методов, чтобы сервер (chess_web.py) работал с ними одинаково:
+  turn           - чей ход (1 - первый игрок, -1 - второй); у сапёра не используется
+  act(side, a)   - действие игрока (словарь от клиента); при неправильном действии бросает GameError
+  bot_act(side, level) - действие бота (морской бой, рулетка)
+  outcome()      - None, пока партия идёт, иначе (результат, причина): "1-0" / "0-1" / "1/2-1/2"
+  view(side)     - то, что видит игрок (чужие корабли, мины и т.п. скрыты)
+  dump() / load(d) - сохранение в JSON и загрузка
+"""
+import random
+import time
+
+
+class GameError(Exception):
+    """Недопустимое действие игрока (показываем текст в приложении)."""
+
+
+def _k(d):          # JSON хранит ключи строками: 1/-1 <-> "1"/"-1"
+    return {str(k): v for k, v in d.items()}
+
+
+def _unk(d):
+    return {int(k): v for k, v in d.items()}
+
+
+# =====================================================================
+#                              МОРСКОЙ БОЙ
+# =====================================================================
+SIZE = 8
+FLEET = (3, 2, 2, 1, 1, 1)          # один трёхпалубный, два двухпалубных, три однопалубных
+# значения в сетке выстрелов: 0 - не стреляли, 1 - промах, 2 - попадание, 3 - корабль уничтожен
+
+
+def _neighbors(x, y):
+    for nx in range(x - 1, x + 2):
+        for ny in range(y - 1, y + 2):
+            if 0 <= nx < SIZE and 0 <= ny < SIZE and (nx, ny) != (x, y):
+                yield nx, ny
+
+
+def random_fleet(rng=random):
+    """Случайная допустимая расстановка: сетка 64 клетки (0 - вода, 1..6 - номер корабля). Корабли не касаются даже по диагонали."""
+    for _ in range(2000):
+        grid = [0] * 64
+        ok = True
+        for sid, length in enumerate(FLEET, 1):
+            placed = False
+            for _t in range(300):
+                horiz = rng.random() < 0.5
+                x = rng.randrange(SIZE - (length if horiz else 1) + 1)
+                y = rng.randrange(SIZE - (1 if horiz else length) + 1)
+                cells = [(x + i, y) if horiz else (x, y + i) for i in range(length)]
+                if all(grid[ny * SIZE + nx] == 0 for cx, cy in cells for nx in range(cx - 1, cx + 2) for ny in range(cy - 1, cy + 2)
+                       if 0 <= nx < SIZE and 0 <= ny < SIZE):
+                    for cx, cy in cells:
+                        grid[cy * SIZE + cx] = sid
+                    placed = True
+                    break
+            if not placed:
+                ok = False
+                break
+        if ok:
+            return grid
+    raise RuntimeError("не удалось расставить корабли")
+
+
+class SeaEngine:
+    kind = "sea"
+
+    def __init__(self, rng=random):
+        self.rng = rng
+        self.turn = 1
+        self.phase = "setup"                  # setup (расстановка) | play | over
+        self.ships = {1: random_fleet(rng), -1: random_fleet(rng)}
+        self.ready = {1: False, -1: False}
+        self.shots = {1: [0] * 64, -1: [0] * 64}      # shots[s] - выстрелы игрока s по полю соперника
+        self.stat = {1: {"hit": 0, "miss": 0}, -1: {"hit": 0, "miss": 0}}
+        self.winner = 0
+        self.n = 0                            # номер последнего выстрела
+        self.last = None
+        self.turn_at = time.time()
+
+    # --- вспомогательное ---
+    def _cells(self, side, sid):
+        return [i for i, v in enumerate(self.ships[side]) if v == sid]
+
+    def _sunk(self, owner, sid) -> bool:
+        return all(self.shots[-owner][c] >= 2 for c in self._cells(owner, sid))
+
+    def remaining(self, owner) -> int:
+        return sum(1 for sid in range(1, len(FLEET) + 1) if not self._sunk(owner, sid))
+
+    def sunk_lengths(self, owner):
+        return sorted((len(self._cells(owner, sid)) for sid in range(1, len(FLEET) + 1) if self._sunk(owner, sid)), reverse=True)
+
+    # --- действия ---
+    def act(self, side, a):
+        t = a.get("t")
+        if self.phase == "over":
+            raise GameError("Партия уже закончена.")
+        if t == "shuffle":
+            if self.phase != "setup" or self.ready[side]:
+                raise GameError("Расстановку уже нельзя менять.")
+            self.ships[side] = random_fleet(self.rng)
+        elif t == "ready":
+            if self.phase != "setup":
+                raise GameError("Партия уже идёт.")
+            self.ready[side] = True
+            if all(self.ready.values()):
+                self.phase, self.turn, self.turn_at = "play", 1, time.time()
+        elif t == "shoot":
+            self._shoot(side, a)
+        else:
+            raise GameError("Неизвестное действие.")
+
+    def _shoot(self, side, a):
+        if self.phase != "play":
+            raise GameError("Ждём, пока оба игрока будут готовы.")
+        if self.turn != side:
+            raise GameError("Сейчас не твой ход.")
+        try:
+            x, y = int(a.get("x")), int(a.get("y"))
+        except (TypeError, ValueError):
+            raise GameError("Непонятная клетка.")
+        if not (0 <= x < SIZE and 0 <= y < SIZE):
+            raise GameError("Непонятная клетка.")
+        i = y * SIZE + x
+        mine, enemy = self.shots[side], -side
+        if mine[i]:
+            raise GameError("Сюда уже стреляли.")
+        sid = self.ships[enemy][i]
+        length = 0
+        if sid == 0:
+            mine[i] = 1
+            self.stat[side]["miss"] += 1
+            res = "miss"
+            self.turn = enemy
+        else:
+            mine[i] = 2
+            self.stat[side]["hit"] += 1
+            res = "hit"
+            cells = self._cells(enemy, sid)
+            if all(mine[c] >= 2 for c in cells):         # корабль уничтожен: помечаем его и клетки вокруг
+                res, length = "sunk", len(cells)
+                for c in cells:
+                    mine[c] = 3
+                for c in cells:
+                    for nx, ny in _neighbors(c % SIZE, c // SIZE):
+                        if mine[ny * SIZE + nx] == 0:
+                            mine[ny * SIZE + nx] = 1
+                if self.remaining(enemy) == 0:
+                    self.phase, self.winner = "over", side
+        self.n += 1
+        self.last = {"n": self.n, "by": side, "x": x, "y": y, "res": res, "len": length}
+        self.turn_at = time.time()
+
+    def outcome(self):
+        if self.phase == "over":
+            return ("1-0" if self.winner == 1 else "0-1"), "fleet"
+        return None
+
+    # --- бот ---
+    def bot_act(self, side, level=2):
+        if self.phase == "setup":
+            self.ready[side] = True
+            if all(self.ready.values()):
+                self.phase, self.turn, self.turn_at = "play", 1, time.time()
+            return
+        x, y = self._bot_pick(side, level)
+        self.act(side, {"t": "shoot", "x": x, "y": y})
+
+    def _bot_pick(self, side, level):
+        shots, rng = self.shots[side], self.rng
+        free = [i for i in range(64) if shots[i] == 0]
+        hits = [i for i in range(64) if shots[i] == 2]
+        if level == 1:
+            i = rng.choice(free)
+        elif level == 2:
+            i = self._target(shots, hits, free) if hits else None
+            if i is None:
+                par = [c for c in free if (c % SIZE + c // SIZE) % 2 == 0]
+                i = rng.choice(par or free)
+        else:
+            i = self._density(side, shots, hits, free)
+        return i % SIZE, i // SIZE
+
+    def _target(self, shots, hits, free):
+        """Добиваем раненый корабль: сначала вдоль найденной линии, иначе соседние клетки."""
+        rng = self.rng
+        cand = []
+        for h in hits:
+            x, y = h % SIZE, h // SIZE
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < SIZE and 0 <= ny < SIZE and shots[ny * SIZE + nx] == 0:
+                    line = 0 <= x - dx < SIZE and 0 <= y - dy < SIZE and shots[(y - dy) * SIZE + x - dx] == 2
+                    cand.append((2 if line else 1, ny * SIZE + nx))
+        if not cand:
+            return None
+        best = max(w for w, _ in cand)
+        return rng.choice([c for w, c in cand if w == best])
+
+    def _density(self, side, shots, hits, free):
+        """Сильный бот: считает, в скольких допустимых расстановках оставшихся кораблей участвует каждая клетка."""
+        enemy = -side
+        lengths = [len(self._cells(enemy, sid)) for sid in range(1, len(FLEET) + 1) if not self._sunk(enemy, sid)]
+        score = [0] * 64
+        for length in lengths:
+            for horiz in (True, False):
+                for y in range(SIZE - (1 if horiz else length) + 1):
+                    for x in range(SIZE - (length if horiz else 1) + 1):
+                        cells = [(y * SIZE + x + i) if horiz else ((y + i) * SIZE + x) for i in range(length)]
+                        if any(shots[c] in (1, 3) for c in cells):
+                            continue
+                        w = 1 + (30 if any(shots[c] == 2 for c in cells) else 0)
+                        for c in cells:
+                            if shots[c] == 0:
+                                score[c] += w
+        top = max(score[i] for i in free)
+        return self.rng.choice([i for i in free if score[i] == top])
+
+    # --- что видит игрок ---
+    def view(self, side):
+        enemy = -side
+        out = {
+            "phase": self.phase, "size": SIZE,
+            "own": self.ships[side], "enemy_shots": self.shots[enemy], "radar": self.shots[side],
+            "ready": {"me": self.ready[side], "opp": self.ready[enemy]},
+            "stat": {"me": self.stat[side], "opp": self.stat[enemy]},
+            "left": {"me": self.remaining(side), "opp": self.remaining(enemy)},
+            "total": len(FLEET), "sunk": self.sunk_lengths(enemy),
+            "last": self.last, "turn_age": round(time.time() - self.turn_at, 1),
+        }
+        if self.phase == "over":
+            out["enemy_ships"] = self.ships[enemy]
+        return out
+
+    def dump(self):
+        return {"turn": self.turn, "phase": self.phase, "ships": _k(self.ships), "ready": _k(self.ready), "shots": _k(self.shots),
+                "stat": _k(self.stat), "winner": self.winner, "n": self.n, "last": self.last}
+
+    @classmethod
+    def load(cls, d):
+        e = cls.__new__(cls)
+        e.rng = random
+        e.turn, e.phase, e.winner, e.n, e.last = d["turn"], d["phase"], d.get("winner", 0), d.get("n", 0), d.get("last")
+        e.ships, e.ready, e.shots, e.stat = _unk(d["ships"]), _unk(d["ready"]), _unk(d["shots"]), _unk(d["stat"])
+        e.turn_at = time.time()
+        return e
+
+
+# =====================================================================
+#                           РУССКАЯ РУЛЕТКА
+# =====================================================================
+MAX_HP = 4
+
+
+class RouletteEngine:
+    """Барабан со случайным набором боевых (L) и холостых (B) патронов, порядок скрыт, число каждого вида известно.
+    Выстрел в соперника: боевой отнимает 1 HP, ход переходит. Выстрел в себя: боевой отнимает 1 HP и ход переходит,
+    холостой - ход остаётся у стрелявшего (дополнительный ход). Когда барабан пуст, он заряжается заново, HP сохраняются."""
+    kind = "rou"
+
+    def __init__(self, rng=random):
+        self.rng = rng
+        self.hp = {1: MAX_HP, -1: MAX_HP}
+        self.turn = rng.choice((1, -1))
+        self.chamber = []
+        self.loaded = None
+        self.loads = 0
+        self.n = 0
+        self.last = None
+        self.winner = 0
+        self.turn_at = time.time()
+        self._reload()
+
+    def _reload(self):
+        total = self.rng.randint(4, 8)
+        live = max(1, min(total - 1, round(total * self.rng.uniform(0.3, 0.6))))
+        self.chamber = ["L"] * live + ["B"] * (total - live)
+        self.rng.shuffle(self.chamber)
+        self.loaded = {"live": live, "blank": total - live, "total": total}
+        self.loads += 1
+
+    def counts(self):
+        return self.chamber.count("L"), self.chamber.count("B")
+
+    def act(self, side, a):
+        if self.winner:
+            raise GameError("Партия уже закончена.")
+        if a.get("t") != "shoot" or a.get("target") not in ("self", "enemy"):
+            raise GameError("Неизвестное действие.")
+        if self.turn != side:
+            raise GameError("Сейчас не твой ход.")
+        shell = self.chamber.pop(0)
+        target = side if a["target"] == "self" else -side
+        dmg = 1 if shell == "L" else 0
+        self.hp[target] -= dmg
+        extra = a["target"] == "self" and shell == "B"
+        if not extra:
+            self.turn = -side
+        self.n += 1
+        self.last = {"n": self.n, "by": side, "target": a["target"], "shell": shell, "dmg": dmg, "extra": extra,
+                     "hp": {"1": self.hp[1], "-1": self.hp[-1]}, "reload": None}
+        if self.hp[target] <= 0:
+            self.winner = -target
+        elif not self.chamber:
+            self._reload()
+            self.last["reload"] = dict(self.loaded)
+        self.turn_at = time.time()
+
+    def bot_act(self, side, level=2):
+        live, blank = self.counts()
+        rng = self.rng
+        if level == 1:
+            target = rng.choice(("self", "enemy"))
+        else:
+            p = live / (live + blank)
+            if live == 0:
+                target = "self"                                  # безопасно и даёт ещё ход
+            elif blank == 0:
+                target = "enemy"
+            elif self.hp[-side] == 1 and p >= 0.34:
+                target = "enemy"
+            elif self.hp[side] == 1 and p >= 0.34:
+                target = "enemy"                                 # себе стрелять опасно
+            else:
+                target = "self" if p < 0.5 else "enemy"
+            if level == 2 and rng.random() < 0.15:
+                target = "self" if target == "enemy" else "enemy"
+        self.act(side, {"t": "shoot", "target": target})
+
+    def outcome(self):
+        if self.winner:
+            return ("1-0" if self.winner == 1 else "0-1"), "hp"
+        return None
+
+    def view(self, side):
+        live, blank = self.counts()
+        return {"hp": {"me": self.hp[side], "opp": self.hp[-side]}, "max_hp": MAX_HP,
+                "live": live, "blank": blank, "left": live + blank, "loaded": self.loaded, "loads": self.loads,
+                "last": self.last, "turn_age": round(time.time() - self.turn_at, 1)}
+
+    def dump(self):
+        return {"hp": _k(self.hp), "turn": self.turn, "chamber": self.chamber, "loaded": self.loaded, "loads": self.loads,
+                "n": self.n, "last": self.last, "winner": self.winner}
+
+    @classmethod
+    def load(cls, d):
+        e = cls.__new__(cls)
+        e.rng = random
+        e.hp, e.turn, e.chamber, e.loaded = _unk(d["hp"]), d["turn"], d["chamber"], d.get("loaded")
+        e.loads, e.n, e.last, e.winner = d.get("loads", 1), d.get("n", 0), d.get("last"), d.get("winner", 0)
+        e.turn_at = time.time()
+        return e
+
+
+# =====================================================================
+#                                САПЁР
+# =====================================================================
+MINE_LEVELS = {1: (8, 8, 10), 2: (10, 10, 20), 3: (12, 12, 32)}      # столбцов, рядов, мин
+MINE_NAMES = {1: "Лёгкий", 2: "Средний", 3: "Сложный"}
+# значения клетки в view: 0..8 - открыта (число мин вокруг), 9 - закрыта, 10 - флажок, 11 - мина, 12 - взорвавшаяся мина, 13 - флажок мимо
+
+
+class MinesEngine:
+    """Сапёр. У каждого игрока своё поле, но набор мин общий (из одного seed). Первое открытие всегда безопасно."""
+    kind = "mines"
+
+    def __init__(self, level=2, rng=random):
+        self.level = level if level in MINE_LEVELS else 2
+        self.cols, self.rows, self.nmines = MINE_LEVELS[self.level]
+        self.seed = rng.randrange(1 << 30)
+        self.turn = 1
+        self.p = {1: self._fresh(), -1: self._fresh()}
+
+    @staticmethod
+    def _fresh():
+        return {"open": None, "flag": None, "mines": None, "status": "idle", "t0": 0.0, "t1": 0.0, "boom": -1}
+
+    def _board(self, pl):
+        if pl["open"] is None:
+            n = self.cols * self.rows
+            pl["open"], pl["flag"] = [False] * n, [False] * n
+
+    def _nbrs(self, i):
+        x, y = i % self.cols, i // self.cols
+        for nx in range(x - 1, x + 2):
+            for ny in range(y - 1, y + 2):
+                if 0 <= nx < self.cols and 0 <= ny < self.rows and (nx, ny) != (x, y):
+                    yield ny * self.cols + nx
+
+    def _layout(self, first):
+        """Набор мин из общего seed; мины рядом с первым нажатием переносятся на свободные клетки."""
+        rng = random.Random(self.seed)
+        order = list(range(self.cols * self.rows))
+        rng.shuffle(order)
+        mines = set(order[:self.nmines])
+        safe = {first, *self._nbrs(first)}
+        spare = [c for c in order[self.nmines:] if c not in safe]
+        for m in sorted(mines & safe):
+            mines.discard(m)
+            mines.add(spare.pop(0))
+        return sorted(mines)
+
+    def _around(self, pl, i):
+        ms = pl["mines"]
+        return sum(1 for j in self._nbrs(i) if j in ms)
+
+    def act(self, side, a):
+        pl = self.p[side]
+        self._board(pl)
+        if pl["status"] in ("won", "lost"):
+            raise GameError("Твоя партия уже закончена.")
+        try:
+            i = int(a.get("i"))
+        except (TypeError, ValueError):
+            raise GameError("Непонятная клетка.")
+        if not 0 <= i < self.cols * self.rows:
+            raise GameError("Непонятная клетка.")
+        t = a.get("t")
+        if t == "flag":
+            if not pl["open"][i]:
+                pl["flag"][i] = not pl["flag"][i]
+            return
+        if t != "open":
+            raise GameError("Неизвестное действие.")
+        if pl["flag"][i] or pl["open"][i]:
+            return                                  # флажок защищает клетку, повторное нажатие ничего не ломает
+        if pl["status"] == "idle":
+            pl["mines"] = set(self._layout(i))
+            pl["status"], pl["t0"] = "play", time.time()
+        if i in pl["mines"]:
+            pl["status"], pl["t1"], pl["boom"] = "lost", time.time(), i
+            return
+        stack = [i]
+        while stack:                                 # открываем клетку и, если вокруг нет мин, всё пустое вокруг (без рекурсии)
+            c = stack.pop()
+            if pl["open"][c] or pl["flag"][c]:
+                continue
+            pl["open"][c] = True
+            if self._around(pl, c) == 0:
+                stack.extend(j for j in self._nbrs(c) if not pl["open"][j])
+        if sum(pl["open"]) == self.cols * self.rows - self.nmines:
+            pl["status"], pl["t1"] = "won", time.time()
+
+    def _elapsed(self, pl):
+        if pl["status"] == "idle":
+            return 0.0
+        return round((pl["t1"] if pl["status"] in ("won", "lost") else time.time()) - pl["t0"], 1)
+
+    def outcome(self):
+        a, b = self.p[1], self.p[-1]
+        solo = self._solo
+        done = lambda pl: pl["status"] in ("won", "lost")
+        if solo:
+            if done(a):
+                return ("1-0" if a["status"] == "won" else "0-1"), ("cleared" if a["status"] == "won" else "boom")
+            return None
+        if not (done(a) and done(b)):
+            return None
+        if a["status"] != b["status"]:
+            return ("1-0" if a["status"] == "won" else "0-1"), "mines"
+        if a["status"] == "won":
+            ta, tb = self._elapsed(a), self._elapsed(b)
+            return ("1-0" if ta < tb else "0-1" if tb < ta else "1/2-1/2"), "time"
+        oa, ob = sum(a["open"] or []), sum(b["open"] or [])
+        return ("1-0" if oa > ob else "0-1" if ob > oa else "1/2-1/2"), "opened"
+
+    _solo = False
+
+    def bot_act(self, side, level=2):
+        return
+
+    def view(self, side):
+        pl = self.p[side]
+        self._board(pl)
+        over = pl["status"] in ("won", "lost")
+        cells = []
+        for i in range(self.cols * self.rows):
+            if pl["open"][i]:
+                cells.append(self._around(pl, i))
+            elif over and pl["mines"] and i in pl["mines"]:
+                cells.append(12 if i == pl["boom"] else (10 if pl["flag"][i] else 11))
+            elif over and pl["flag"][i]:
+                cells.append(13)
+            else:
+                cells.append(10 if pl["flag"][i] else 9)
+        other = self.p[-side]
+        return {"cols": self.cols, "rows": self.rows, "mines": self.nmines, "level": self.level, "cells": cells,
+                "status": pl["status"], "opened": sum(pl["open"]), "safe": self.cols * self.rows - self.nmines,
+                "flags": sum(pl["flag"]), "time": self._elapsed(pl), "running": pl["status"] == "play",
+                "opp": None if self._solo else {"status": other["status"], "opened": sum(other["open"] or []), "time": self._elapsed(other)}}
+
+    def dump(self):
+        def pdump(pl):
+            return {"open": pl["open"], "flag": pl["flag"], "mines": sorted(pl["mines"]) if pl["mines"] is not None else None,
+                    "status": pl["status"], "elapsed": self._elapsed(pl), "boom": pl["boom"]}
+        return {"level": self.level, "seed": self.seed, "solo": self._solo, "p": _k({s: pdump(v) for s, v in self.p.items()})}
+
+    @classmethod
+    def load(cls, d):
+        e = cls(d["level"])
+        e.seed, e._solo = d["seed"], d.get("solo", False)
+        now = time.time()
+        for s, v in _unk(d["p"]).items():
+            pl = e.p[s]
+            pl["open"], pl["flag"], pl["status"], pl["boom"] = v["open"], v["flag"], v["status"], v.get("boom", -1)
+            pl["mines"] = set(v["mines"]) if v["mines"] is not None else None
+            el = v.get("elapsed", 0.0)
+            pl["t0"] = now - el
+            pl["t1"] = now if pl["status"] in ("won", "lost") else 0.0
+        return e
+
+
+ENGINES = {"sea": SeaEngine, "rou": RouletteEngine, "mines": MinesEngine}
