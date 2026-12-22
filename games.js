@@ -10,9 +10,13 @@ body.xg #bwrap, body.xg .player { display:none }
 #xg .new { animation:xgpop .5s } @keyframes xgpop { 0% { transform:scale(1.5); filter:brightness(2) } 100% { transform:scale(1) } }
 #xg .small { width:58%; font-size:10px } #xg .small .c { font-size:10px; border-radius:2px }
 #xg .m .grid, #xg .grid.m { background:#666 } #xg .m .c { background:#b9c0c8; color:#123 } #xg .m .c.o { background:#eee } #xg .m .c.boom { background:#e33 }
-#xg .row { display:flex; gap:8px; margin:8px 0 } #xg .row .btn { flex:1 }`;
+#xg .row { display:flex; gap:8px; margin:8px 0 } #xg .row .btn { flex:1 }
+#xg .tray { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:10px; margin:10px 0; min-height:36px }
+#xg .sh { display:flex; gap:2px; padding:5px; border:2px solid transparent; border-radius:8px; touch-action:none; cursor:pointer }
+#xg .sh.v { flex-direction:column } #xg .sh.on { border-color:var(--btn); background:#2481cc33 }
+#xg .sh i { width:24px; height:24px; border-radius:4px; background:#59636e }`;
 const COLORS = ["", "#1565c0", "#2e7d32", "#c62828", "#4527a0", "#8d4a00", "#00838f", "#222", "#555"];
-let draft = null, vert = false, box = null, flagMode = false, lastN = 0, timer = 0, busy = false, gid = null;
+let pick = 0, draft = null, vert = false, box = null, flagMode = false, lastN = 0, timer = 0, busy = false, gid = null;
 
 async function act(a) {
   if (busy || !G || G.status !== "active") return;
@@ -31,24 +35,40 @@ function button(parent, text, cls, fn) { const b = el("button", "btn " + cls, te
 // ручная расстановка: корабли по очереди (3, 2, 2, 1, 1, 1); касание ставит, касание по кораблю убирает
 const FLEET = [3, 2, 2, 1, 1, 1];
 function place() {
-  const next = FLEET.findIndex((_, k) => !draft.includes(k + 1));
-  box.appendChild(el("h4", "", next < 0 ? "Все корабли на месте" : `Поставьте корабль из ${FLEET[next]} клет. (нажмите на начало)`));
+  const free = FLEET.map((_, k) => k).filter((k) => !draft.includes(k + 1));
+  if (!free.includes(pick)) pick = free.length ? free[0] : -1;
+  const put = (i, k) => {
+    const x = i % 8, y = Math.floor(i / 8);
+    const cells = Array.from({ length: FLEET[k] }, (_, n) => [x + (vert ? 0 : n), y + (vert ? n : 0)]);
+    const ok = cells.every(([a, b]) => a < 8 && b < 8 && [-1, 0, 1].every((p) => [-1, 0, 1].every((q) => a + p < 0 || a + p > 7 || b + q < 0 || b + q > 7 || !draft[(b + q) * 8 + a + p])));
+    if (!ok) return toast("Сюда не помещается: корабли не должны касаться.");
+    cells.forEach(([a, b]) => { draft[b * 8 + a] = k + 1; }); haptic(); sync();
+  };
+  box.appendChild(el("h4", "", free.length ? "Выберите корабль внизу и нажмите на поле (или перетащите)" : "Все корабли на месте"));
   box.appendChild(grid(8, 64, (c, i) => {
+    c.dataset.i = i;
     if (draft[i]) c.classList.add("ship");
     c.onclick = () => {
-      if (draft[i]) { const id = draft[i]; draft = draft.map((v) => (v === id ? 0 : v)); return sync(); }
-      if (next < 0) return;
-      const x = i % 8, y = Math.floor(i / 8);
-      const cells = Array.from({ length: FLEET[next] }, (_, k) => [x + (vert ? 0 : k), y + (vert ? k : 0)]);
-      const ok = cells.every(([a, b]) => a < 8 && b < 8 && [-1, 0, 1].every((p) => [-1, 0, 1].every((q) => a + p < 0 || a + p > 7 || b + q < 0 || b + q > 7 || !draft[(b + q) * 8 + a + p])));
-      if (!ok) return toast("Сюда не помещается: корабли не должны касаться.");
-      cells.forEach(([a, b]) => { draft[b * 8 + a] = next + 1; }); haptic(); sync();
+      if (draft[i]) { pick = draft[i] - 1; draft = draft.map((v) => (v === pick + 1 ? 0 : v)); return sync(); }
+      if (pick >= 0) put(i, pick);
     };
   }));
+  const tray = el("div", "tray"); box.appendChild(tray);
+  free.forEach((k) => {
+    const sh = el("div", "sh" + (vert ? " v" : "") + (k === pick ? " on" : ""));
+    for (let n = 0; n < FLEET[k]; n++) sh.appendChild(el("i"));
+    sh.onpointerdown = (ev) => { ev.preventDefault(); sh.setPointerCapture(ev.pointerId); };
+    sh.onpointerup = (ev) => {
+      const cell = document.elementFromPoint(ev.clientX, ev.clientY);
+      pick = k;
+      if (cell && cell.dataset.i != null) put(+cell.dataset.i, k); else sync();
+    };
+    tray.appendChild(sh);
+  });
   const r = el("div", "row"); box.appendChild(r);
   button(r, vert ? "↕ Вертикально" : "↔ Горизонтально", "ghost", () => { vert = !vert; sync(); });
   button(r, "Отмена", "ghost", () => { draft = null; sync(); });
-  if (next < 0) button(r, "Сохранить", "", async () => { const ships = draft; await act({ t: "place", ships }); draft = null; sync(); });
+  if (!free.length) button(r, "Сохранить", "", async () => { const ships = draft; await act({ t: "place", ships }); draft = null; sync(); });
 }
 function sea(e) {
   const mine = G.you === "w" ? 1 : -1, last = e.last, fresh = last && last.n !== lastN;

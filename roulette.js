@@ -11,7 +11,7 @@ body.rou #bwrap, body.rou .player { display:none }
 #rou .gun { display:block; width:100%; transition:transform .45s cubic-bezier(.3,1.4,.5,1) }
 #rou .gun.up { transform:rotate(-90deg) scale(.72) } #rou .gun.down { transform:rotate(90deg) scale(.72) }
 #rou .gun.kick { animation:kick .35s } #rou .ham { transform-origin:262px 72px; transition:transform .15s } #rou .gun.cock .ham { transform:rotate(-24deg) }
-#rou .trg { transition:translate .1s } #rou .gun.pull .trg { translate:-14px 4px } #rou .gun.spin .fl { animation:fl .22s ease-out 1 } @keyframes fl { to { transform:translateY(-120px) } }
+#rou .trg { transition:translate .1s } #rou .gun.pull .trg { translate:-14px 4px } #rou .gun.spin .fl { animation:fl .14s ease-out 1 } @keyframes fl { 50% { transform:translateY(-14px) } }
 #rou .tg { display:grid; grid-template-columns:1fr 1fr; gap:8px } #rou .tg button.on { background:#8b2c1d; border-color:#ffcf6b }
 #rou .info, #rou .msg { text-align:center; margin:4px 0; font-size:14px } #rou .msg { min-height:42px; font-weight:700; font-size:16px }
 #rou .b { display:grid; grid-template-columns:1fr 1fr 1.3fr; font-size:13px; gap:8px; margin-top:8px }
