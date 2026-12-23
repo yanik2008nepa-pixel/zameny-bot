@@ -275,8 +275,8 @@
 <div id="toast" hidden></div>
 <div id="ghost" class="pc" hidden></div>
 
-<script src="/chess/roulette.js?v=8"></script>
-<script src="/chess/games.js?v=5"></script>
+<script src="/chess/roulette.js?v=9"></script>
+<script src="/chess/games.js?v=6"></script>
 <script>
 "use strict";
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -1031,7 +1031,7 @@ function markSegs() {
   document.querySelectorAll("#seg-color button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.color));
   document.querySelectorAll("#seg-level button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(pref.level)));
   document.querySelectorAll("#seg-anim button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.anim));
-  let mus = "1"; try { mus = localStorage.getItem("rouMusic") === "0" ? "0" : "1"; } catch (e) {}
+  let mus = "0"; try { mus = localStorage.getItem("rouMusic2") === "1" ? "1" : "0"; } catch (e) {}
   document.querySelectorAll("#seg-music button").forEach((b) => b.classList.toggle("on", b.dataset.v === mus));
   $("title").textContent = TITLES[pref.game];
   const m = pref.game === "mines";
@@ -1051,7 +1051,7 @@ async function init() {
   document.querySelectorAll("#seg-anim button").forEach((b) => { b.onclick = () => { pref.anim = b.dataset.v; savePref(); }; });
   document.addEventListener("pointerdown", unlockSound, { once: true, capture: true });
   applyTheme(); renderThemes();
-  document.querySelectorAll("#seg-music button").forEach((b) => { b.onclick = () => { try { localStorage.setItem("rouMusic", b.dataset.v); } catch (e) {} markSegs(); }; });
+  document.querySelectorAll("#seg-music button").forEach((b) => { b.onclick = () => { try { localStorage.setItem("rouMusic2", b.dataset.v); } catch (e) {} markSegs(); }; });
   $("btn-code").onclick = joinByCode;
   $("code-in").addEventListener("keydown", (e) => { if (e.key === "Enter") joinByCode(); });
   $("emo-btn").onclick = toggleEmotes; buildTray();

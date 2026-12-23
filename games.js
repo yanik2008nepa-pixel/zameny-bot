@@ -11,7 +11,8 @@ body.xg #bwrap, body.xg .player { display:none }
 #xg .small { width:58%; font-size:10px } #xg .small .c { font-size:10px; border-radius:2px }
 #xg .m .grid, #xg .grid.m { background:#666 } #xg .m .c { background:#b9c0c8; color:#123 } #xg .m .c.o { background:#eee } #xg .m .c.boom { background:#e33 }
 #xg .row { display:flex; gap:8px; margin:8px 0 } #xg .row .btn { flex:1 }
-#xg .table { display:flex; flex-wrap:wrap; gap:3px; flex-direction:column; justify-content:center; align-items:stretch; min-height:120px; padding:10px; border-radius:14px; background:#1f6b45; color:#fff }
+#xg .vp { position:relative; height:38vh; min-height:220px; overflow:hidden; border-radius:14px; background:#1f6b45; touch-action:none; cursor:grab }
+#xg .table { position:absolute; left:50%; top:50%; width:max-content; display:flex; flex-wrap:wrap; gap:3px; flex-direction:column; justify-content:center; align-items:stretch; color:#fff }
 #xg .line { display:flex; gap:2px; align-items:center } #xg .line.back { flex-direction:row-reverse } #xg .line.one { justify-content:center }
 #xg .hand { display:flex; flex-wrap:wrap; gap:6px; justify-content:center }
 #xg .dm { display:flex; gap:2px; padding:2px; border:0; border-radius:5px; background:#f7f2e4; box-shadow:0 2px 3px #0007 } #xg .dm.v { flex-direction:column }
@@ -131,6 +132,28 @@ function bone(a, b, vert) {
   return d;
 }
 let chosen = -1;
+// стол можно двигать пальцем и менять масштаб двумя пальцами или кнопками; «⤢» показывает всё
+let cam = { key: "", s: 1, x: 0, y: 0, auto: true };
+function camera(vp, table, key, parent) {
+  if (cam.key !== key) cam = { key, s: 1, x: 0, y: 0, auto: true };
+  const draw = () => { table.style.transform = `translate(-50%, -50%) translate(${cam.x}px, ${cam.y}px) scale(${cam.s})`; };
+  const fit = () => { cam.auto = true; cam.x = cam.y = 0; cam.s = Math.min(1.5, (vp.clientWidth - 16) / table.offsetWidth, (vp.clientHeight - 16) / table.offsetHeight) || 1; draw(); };
+  const zoom = (k) => { const s = Math.max(.35, Math.min(3, cam.s * k)); cam.x *= s / cam.s; cam.y *= s / cam.s; cam.s = s; cam.auto = false; draw(); };
+  const pts = new Map();
+  const gap = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  vp.onpointerdown = (ev) => { pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); vp.setPointerCapture(ev.pointerId); };
+  vp.onpointermove = (ev) => {
+    const p = pts.get(ev.pointerId); if (!p) return;
+    const before = pts.size === 2 ? gap() : 0, dx = ev.clientX - p.x, dy = ev.clientY - p.y;
+    p.x = ev.clientX; p.y = ev.clientY;
+    if (before) zoom(gap() / before);
+    else { cam.x += dx; cam.y += dy; cam.auto = false; draw(); }
+  };
+  vp.onpointerup = vp.onpointercancel = (ev) => pts.delete(ev.pointerId);
+  const r = el("div", "row"); parent.appendChild(r);
+  button(r, "➖", "ghost", () => zoom(.8)); button(r, "⤢ Всё поле", "ghost", fit); button(r, "➕", "ghost", () => zoom(1.25));
+  requestAnimationFrame(() => (cam.auto ? fit() : draw()));
+}
 function domino(e) {
   const my = G.status === "active" && G.turn === G.you;
   box.appendChild(el("h4", "", `Соперник: ${e.opp} кост. · Базар: ${e.bone}`));
@@ -138,7 +161,7 @@ function domino(e) {
     box.appendChild(el("h4", "", `Раунд ${e.round} · Вы ${e.score.me} : ${e.score.opp} Соперник (до ${e.target})`));
     const r = e.result; if (r) box.appendChild(el("h4", "", `Раунд ${r.round}: ${r.fish ? "рыба, " : ""}${!r.winner ? "ничья" : (r.mine ? "вам" : "сопернику") + " +" + r.points}`));
   }
-  const table = el("div", "table"); box.appendChild(table);
+  const vp = el("div", "vp"), table = el("div", "table"); vp.appendChild(table); box.appendChild(vp);
   // змейка, как на настоящем столе: каждый следующий ряд идёт в обратную сторону
   for (let k = 0; k < e.chain.length; k += 6) {
     const back = (k / 6) % 2 === 1, row = el("div", "line" + (back ? " back" : "") + (e.chain.length <= 6 ? " one" : ""));
@@ -146,6 +169,7 @@ function domino(e) {
     table.appendChild(row);
   }
   if (!e.chain.length) table.appendChild(el("span", "", "Стол пуст"));
+  camera(vp, table, G.id + ":" + (e.round || 1), box);
   if (e.opp_hand && G.status === "over") { box.appendChild(el("h4", "", "Кости соперника")); const o = el("div", "hand"); e.opp_hand.forEach(([a, b]) => o.appendChild(bone(a, b, true))); box.appendChild(o); }
   box.appendChild(el("h4", "", "Ваши кости"));
   const hand = el("div", "hand"); box.appendChild(hand);
