@@ -256,6 +256,7 @@ def fix_data(d):
     d.setdefault("notified_days", {})  # дата ISO -> {"sig", "text"}: какие файлы замен уже известны, по каждому дню отдельно
     d.setdefault("prefs", {})  # chat_id -> {"morning"/"time"/"last": расписание на день, "evening"/"etime"/"elast": расписание на завтра}
     d.setdefault("stats", {"users": {}, "days": {}})
+    d.setdefault("rest", {})   # отдых бота: {"until": "ГГГГ-ММ-ДД"} - до этой даты нет утренних и вечерних напоминаний
     d.setdefault("nozam", {})  # user_id -> время, когда отключили доступ к заменам (игры остаются)
     d.setdefault("banned", {})  # user_id -> {"name": ..., "until": время конца бана или 0 = навсегда}
     d.setdefault("extra_urls", [])  # ссылки на файлы/папки Google Диска, добавленные админом командой /setfile
@@ -3262,11 +3263,84 @@ def due_list(now: datetime, kind: str) -> list:
     return due
 
 
+# ---------- Отдых бота (выходные, каникулы) ----------
+REST_START_TEXT = "Бот временно не присылает уведомление о заменах из-за отсутствия необходимости в этом. Бот уходит в запой"
+REST_END_TEXT = "Уведомления бота снова в строю. Отключить их можно в настройках"
+
+
+def resting(today) -> bool:
+    until = DATA["rest"].get("until", "")
+    return bool(until) and today.isoformat() < until
+
+
+def reminder_ids() -> list:
+    """Кому писать про отдых: у кого включено утреннее и/или вечернее напоминание и есть доступ."""
+    return [int(k) for k, p in DATA["prefs"].items()
+            if (p.get("morning") or p.get("evening")) and k.lstrip("-").isdigit() and has_access(int(k))]
+
+
+async def end_rest(bot):
+    DATA["rest"] = {}
+    now = datetime.now(TZ)
+    if now.hour >= 12:      # досрочное включение днём: пропущенные напоминания не досылаем
+        for kind, key in (("m", "last"), ("e", "elast")):
+            for _, p, _ in due_list(now, kind):
+                p[key] = now.date().isoformat()
+    save_data()
+    ids = reminder_ids()
+    if ids:
+        await broadcast(bot, REST_END_TEXT, ids=ids)
+
+
+async def rest_job(context: ContextTypes.DEFAULT_TYPE):
+    until, now = DATA["rest"].get("until", ""), datetime.now(TZ)
+    if until and now.date().isoformat() >= until and now.hour >= 6:
+        await end_rest(context.bot)
+
+
+async def rest_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/zapoi 09.01 - без напоминаний до этой даты; /zapoi off - вернуть; /zapoi - статус (только админ)."""
+    if update.effective_user.id not in ADMIN_IDS:
+        return
+    reply, today = update.message.reply_text, datetime.now(TZ).date()
+    arg = context.args[0].lower() if context.args else ""
+    until = DATA["rest"].get("until", "")
+    if not arg:
+        state = f"Бот отдыхает, напоминания вернутся {date.fromisoformat(until):%d.%m.%Y}." if until else "Напоминания работают."
+        await reply(state + "\nУйти на отдых: /zapoi 09.01\nВернуться раньше: /zapoi off")
+        return
+    if arg == "off":
+        if not until:
+            await reply("Напоминания и так работают.")
+            return
+        await end_rest(context.bot)
+        await reply("✅ Напоминания снова включены.")
+        return
+    try:
+        parts = [int(x) for x in arg.split(".")]
+        day, month = parts[0], parts[1]
+        d = date(parts[2] if len(parts) > 2 else today.year, month, day)
+        if len(parts) == 2 and d <= today:
+            d = date(today.year + 1, month, day)
+        if not today < d <= today + timedelta(days=366):
+            raise ValueError
+    except (ValueError, IndexError):
+        await reply("Напиши дату в будущем, например: /zapoi 09.01 или /zapoi 09.01.2027")
+        return
+    DATA["rest"] = {"until": d.isoformat()}
+    save_data()
+    ids = [] if until else reminder_ids()      # при переносе даты повторно не пишем
+    if ids:
+        await broadcast(context.bot, REST_START_TEXT, ids=ids)
+    await reply(f"🍻 Готово: до {d:%d.%m.%Y} утренние и вечерние напоминания отключены, в этот день они снова заработают. "
+                f"Об изменениях в заменах бот пишет как обычно." + (f"\nПредупредил: {len(ids)}." if ids else ""))
+
+
 async def morning_job(context: ContextTypes.DEFAULT_TYPE):
     """Раз в минуту: кому сейчас пора - тому шлём расписание на сегодня (у каждого своё время, по умолчанию 7:00)."""
     now = datetime.now(TZ)
     today = now.date()
-    if today.weekday() == 6:  # в воскресенье занятий нет
+    if today.weekday() == 6 or resting(today):  # в воскресенье занятий нет; на отдыхе не напоминаем
         return
     due = due_list(now, "m")
     if not due:
@@ -3298,7 +3372,7 @@ async def evening_job(context: ContextTypes.DEFAULT_TYPE):
     now = datetime.now(TZ)
     today = now.date()
     day = today + timedelta(days=1)
-    if day.weekday() == 6:
+    if day.weekday() == 6 or resting(today):
         return
     due = due_list(now, "e")
     if not due:
@@ -5216,6 +5290,7 @@ def main():
     app.add_handler(CommandHandler("ban", ban_cmd))
     app.add_handler(CommandHandler("unban", unban_cmd))
     app.add_handler(CommandHandler("banlist", banlist_cmd))
+    app.add_handler(CommandHandler(["zapoi", "rest"], rest_cmd))
     app.add_handler(CommandHandler(["zamoff", "zamon", "zamlist"], nozam_cmd))
     app.add_handler(CommandHandler("key", key_cmd))
     app.add_handler(CommandHandler("keys", keys_cmd))
@@ -5268,6 +5343,7 @@ def main():
         app.job_queue.run_repeating(watch_job, interval=CHECK_FAST, first=30)
         app.job_queue.run_repeating(keepalive_job, interval=600, first=60)  # не даём Render уснуть
         app.job_queue.run_repeating(rooms_job, interval=60, first=15)  # кабинет на перемене (кому включено)
+        app.job_queue.run_repeating(rest_job, interval=60, first=18)  # конец отдыха бота
         app.job_queue.run_repeating(morning_job, interval=60, first=20)  # расписание на день, у каждого своё время
         app.job_queue.run_repeating(evening_job, interval=60, first=25)  # расписание на завтра, у каждого своё время
         app.job_queue.run_repeating(access_job, interval=60, first=45)          # конец доступа по ключу
