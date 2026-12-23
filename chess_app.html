@@ -218,6 +218,9 @@
       <button data-v="rou">🔫 Рулетка</button>
       <button data-v="sea">🚢 Морской бой</button>
       <button data-v="mines">💣 Сапёр</button>
+      <button data-v="domino">🁫 Домино</button>
+      <button data-v="dom101">🁫 Домино 101</button>
+      <button data-v="lone">🎲 Одинокая</button>
     </div>
     <div id="game-hint" class="empty" style="margin:-4px 0 10px"></div>
     <h2>Мой цвет</h2>
@@ -250,6 +253,8 @@
   <div class="card">
     <h2>Анимации</h2>
     <div class="seg" id="seg-anim" style="margin:0"><button data-v="on">✨ Вкл</button><button data-v="off">Выкл</button></div>
+    <h2 style="margin-top:12px">Музыка (фон в рулетке)</h2>
+    <div class="seg" id="seg-music" style="margin:0"><button data-v="1">🎵 Вкл</button><button data-v="0">Выкл</button></div>
   </div>
   <div class="card">
     <h2>Мои партии</h2>
@@ -270,8 +275,8 @@
 <div id="toast" hidden></div>
 <div id="ghost" class="pc" hidden></div>
 
-<script src="/chess/roulette.js?v=6"></script>
-<script src="/chess/games.js?v=3"></script>
+<script src="/chess/roulette.js?v=8"></script>
+<script src="/chess/games.js?v=5"></script>
 <script>
 "use strict";
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -283,7 +288,7 @@ if (!initData && qs.get("dev")) initData = "dev:" + qs.get("dev") + ":Player" + 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F" };   // у обоих цветов закрашенные фигуры
 const LEVELS = { 1: "Новичок", 2: "Любитель", 3: "Сильный" };
-const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки", shashmaty: "🌀 Шашхматы", rou: "🔫 Рулетка", sea: "🚢 Морской бой", mines: "💣 Сапёр" };
+const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки", shashmaty: "🌀 Шашхматы", rou: "🔫 Рулетка", sea: "🚢 Морской бой", mines: "💣 Сапёр", domino: "🁫 Домино", dom101: "🁫 Домино 101", lone: "🎲 Одинокая рулетка" };
 const FILES = "abcdefgh";
 const VAL = { chess: { p: 1, n: 3, b: 3, r: 5, q: 9 }, checkers: { m: 1, k: 3 }, shashmaty: { m: 1, d: 3, p: 1, n: 3, b: 3, r: 5, q: 9 } };   // для подсчёта «+N» у взятых фигур
 const FX = { glyphs: ["✦", "✧", "✶"], colors: ["#ffd84d", "#fff3b0", "#ffb300", "#ff9d3d"], ring: "#ffd84d" };   // частицы при взятии
@@ -296,7 +301,7 @@ const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAA
 let sfx = null, sndWarmed = false;
 const sndUrl = (name) => API + "/chess/snd/" + encodeURIComponent(name);
 function playSound(name) {
-  if (!name || pref.sound === "off" || (G && G.kind === "rou" && Roulette.muted())) return;
+  if (!name || pref.sound === "off") return;
   try {
     if (!sfx) sfx = new Audio();
     sfx.muted = false; sfx.src = sndUrl(name); sfx.volume = 0.9;
@@ -438,6 +443,9 @@ function resultText() {
   const you = G.you, w = G.result === "1-0" ? "w" : G.result === "0-1" ? "b" : null;
   const won = w && w === you;
   switch (G.reason) {
+    case "match": return won ? "Матч ваш! 101 очко 🎉" : "Соперник первым набрал 101";
+    case "domino": return won ? "Домино! Победа 🎉" : "Соперник выложил все кости";
+    case "fish": return "Рыба! " + (won ? "Вы победили 🎉" : G.result === "1/2-1/2" ? "Ничья" : "Победил соперник");
     case "fleet": return won ? "Флот соперника потоплен! 🎉" : "Ваш флот потоплен";
     case "cleared": return "Поле разминировано! 🎉";
     case "boom": return "Взрыв! 💥";
@@ -703,7 +711,6 @@ function applyGame(g) {
     if (g.status === "over" && prev.status !== "over") {
       const won = (g.result === "1-0" && g.you === "w") || (g.result === "0-1" && g.you === "b");
       haptic(won ? "ok" : "err");
-      if (g.result && g.result !== "1/2-1/2") setTimeout(() => playSound(won ? SND_WIN : SND_LOSE), 350);
       if (won && animOn()) setTimeout(() => { if (G && G.id === g.id) confetti(); }, arrived ? 900 : 600);
     }
     else if (g.turn === g.you && prev.turn !== prev.you) haptic();
@@ -713,7 +720,7 @@ function applyGame(g) {
 function openGame(g) {
   sel = null; drag = null; G = null; curPath = []; fxClear(); fxTok++; clearBubbles(); closeEmotes();
   lastChaosN = g.chaos ? g.chaos.n : 0; chaosSq = new Set();
-  applyGame(g); shown = mcount(g); show("game"); warmSounds();
+  applyGame(g); shown = mcount(g); show("game");
   const my = ++pollId;
   if (pollCtl) pollCtl.abort();
   poll(my, g.id);
@@ -747,7 +754,7 @@ async function showLobby() {
     r.games.forEach((g) => {
       const it = el("div", "item");
       const left = el("div");
-      left.appendChild(el("div", "", (g.kind === "checkers" ? "🔴 " : g.kind === "shashmaty" ? "🌀 " : g.kind === "rou" ? "🔫 " : g.kind === "sea" ? "🚢 " : g.kind === "mines" ? "💣 " : "♟ ") + (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
+      left.appendChild(el("div", "", (g.kind === "checkers" ? "🔴 " : g.kind === "shashmaty" ? "🌀 " : g.kind === "rou" ? "🔫 " : g.kind === "sea" ? "🚢 " : g.kind === "mines" ? "💣 " : g.kind === "domino" ? "🁫 " : "♟ ") + (g.color === "w" ? "⚪ " : "⚫ ") + (g.mode === "bot" ? "Бот (" + g.level_name + ")" : (g.opponent || "ждём друга…"))));
       left.appendChild(el("small", "", g.status === "waiting" ? "ждёт соперника" : g.my_turn ? "ваш ход" : "ход соперника"));
       it.appendChild(left);
       if (g.my_turn) it.appendChild(el("span", "mine", "ваш ход"));
@@ -1024,6 +1031,8 @@ function markSegs() {
   document.querySelectorAll("#seg-color button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.color));
   document.querySelectorAll("#seg-level button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(pref.level)));
   document.querySelectorAll("#seg-anim button").forEach((b) => b.classList.toggle("on", b.dataset.v === pref.anim));
+  let mus = "1"; try { mus = localStorage.getItem("rouMusic") === "0" ? "0" : "1"; } catch (e) {}
+  document.querySelectorAll("#seg-music button").forEach((b) => b.classList.toggle("on", b.dataset.v === mus));
   $("title").textContent = TITLES[pref.game];
   const m = pref.game === "mines";
   $("btn-bot").textContent = m ? "💣 Играть одному" : "🤖 Играть с ботом";
@@ -1042,6 +1051,7 @@ async function init() {
   document.querySelectorAll("#seg-anim button").forEach((b) => { b.onclick = () => { pref.anim = b.dataset.v; savePref(); }; });
   document.addEventListener("pointerdown", unlockSound, { once: true, capture: true });
   applyTheme(); renderThemes();
+  document.querySelectorAll("#seg-music button").forEach((b) => { b.onclick = () => { try { localStorage.setItem("rouMusic", b.dataset.v); } catch (e) {} markSegs(); }; });
   $("btn-code").onclick = joinByCode;
   $("code-in").addEventListener("keydown", (e) => { if (e.key === "Enter") joinByCode(); });
   $("emo-btn").onclick = toggleEmotes; buildTray();

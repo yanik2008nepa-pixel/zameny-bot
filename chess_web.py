@@ -30,8 +30,8 @@ INIT_DATA_MAX_AGE = 2 * 24 * 3600     # сколько суток действу
 POLL_SECONDS = 25                      # сколько сервер держит запрос, ожидая хода соперника
 NOTIFY_GAP = 45                        # не чаще раза в N секунд напоминаем о ходе в одной партии
 LEVEL_NAMES = {1: "Новичок", 2: "Любитель", 3: "Сильный"}
-KINDS = ("chess", "checkers", "shashmaty", "sea", "rou", "mines")      # какие игры есть в приложении
-EXTRA = ("sea", "rou", "mines")      # игры без шахматной доски: морской бой, русская рулетка, сапёр (движки в games_extra.py)
+KINDS = ("chess", "checkers", "shashmaty", "sea", "rou", "mines", "domino", "lone", "dom101")      # какие игры есть в приложении
+EXTRA = ("sea", "rou", "mines", "domino", "lone", "dom101")      # игры без шахматной доски: морской бой, русская рулетка, сапёр (движки в games_extra.py)
 # звуки: файл sounds.zip рядом с ботом (mp3). Победителю в конце партии - WIN_SOUND, проигравшему - LOSE_SOUND,
 # при вмешательстве Хаоса в Шашхматах - случайный из остальных
 SOUNDS_ZIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds.zip")
@@ -60,7 +60,7 @@ def load_sounds():
                 names.append(n)
         SOUND_NAMES.clear()
         SOUND_NAMES.update(names)
-        CHAOS_SOUNDS[:] = sorted(n for n in names if n not in (WIN_SOUND, LOSE_SOUND))
+        CHAOS_SOUNDS[:] = []      # музыки при Хаосе и в конце партии нет: в sounds.zip только звуки револьвера
     except Exception:  # noqa: BLE001
         log.exception("не удалось подготовить звуки")
 
@@ -664,7 +664,7 @@ class ChessService:
             if g.status == "over":
                 await self._notify(g, opp["id"], "🏁 " + self.result_text(g, opp["id"]), force=True)
             elif g.kind != "mines" and g.board.turn == -side and getattr(g.eng, "phase", "play") == "play":
-                await self._notify(g, opp["id"], f"{'🎯' if g.kind == 'sea' else '🔫'} {user['name']} сходил. Твой ход!")
+                await self._notify(g, opp["id"], f"{ {'sea': '🎯', 'domino': '🁫'}.get(g.kind, '🔫') } {user['name']} сходил. Твой ход!")
         else:
             self._start_bot(g)
         return self.view(g, uid)
@@ -863,7 +863,7 @@ class ChessService:
             return "Все корабли соперника потоплены. Ты победил 🎉" if won else "Твой флот потоплен. Ты проиграл."
         if g.reason == "hp":
             return "Соперник выбыл. Ты победил 🎉" if won else "У тебя не осталось HP. Ты проиграл."
-        if g.reason in ("cleared", "mines", "time", "opened") and not draw:
+        if g.reason in ("cleared", "mines", "time", "opened", "domino", "fish", "match") and not draw:
             return "Ты победил 🎉" if won else "Ты проиграл."
         if g.reason == "boom":
             return "Ты подорвался на мине."

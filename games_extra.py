@@ -27,8 +27,8 @@ def _unk(d):
 # =====================================================================
 #                              МОРСКОЙ БОЙ
 # =====================================================================
-SIZE = 8
-FLEET = (3, 2, 2, 1, 1, 1)          # один трёхпалубный, два двухпалубных, три однопалубных
+SIZE = 10
+FLEET = (4, 3, 3, 2, 2, 2, 1, 1, 1, 1)
 # значения в сетке выстрелов: 0 - не стреляли, 1 - промах, 2 - попадание, 3 - корабль уничтожен
 
 
@@ -42,7 +42,7 @@ def _neighbors(x, y):
 def random_fleet(rng=random):
     """Случайная допустимая расстановка: сетка 64 клетки (0 - вода, 1..6 - номер корабля). Корабли не касаются даже по диагонали."""
     for _ in range(2000):
-        grid = [0] * 64
+        grid = [0] * (SIZE * SIZE)
         ok = True
         for sid, length in enumerate(FLEET, 1):
             placed = False
@@ -67,7 +67,7 @@ def random_fleet(rng=random):
 
 def valid_fleet(g) -> bool:
     """Расстановка игрока: все корабли на месте, прямые, не касаются друг друга даже углами."""
-    if not isinstance(g, list) or len(g) != 64 or any(type(v) is not int or not 0 <= v <= len(FLEET) for v in g):
+    if not isinstance(g, list) or len(g) != SIZE * SIZE or any(type(v) is not int or not 0 <= v <= len(FLEET) for v in g):
         return False
     for sid, length in enumerate(FLEET, 1):
         cells = [i for i, v in enumerate(g) if v == sid]
@@ -91,7 +91,7 @@ class SeaEngine:
         self.phase = "setup"                  # setup (расстановка) | play | over
         self.ships = {1: random_fleet(rng), -1: random_fleet(rng)}
         self.ready = {1: False, -1: False}
-        self.shots = {1: [0] * 64, -1: [0] * 64}      # shots[s] - выстрелы игрока s по полю соперника
+        self.shots = {1: [0] * (SIZE * SIZE), -1: [0] * (SIZE * SIZE)}      # shots[s] - выстрелы игрока s по полю соперника
         self.stat = {1: {"hit": 0, "miss": 0}, -1: {"hit": 0, "miss": 0}}
         self.winner = 0
         self.n = 0                            # номер последнего выстрела
@@ -195,8 +195,8 @@ class SeaEngine:
 
     def _bot_pick(self, side, level):
         shots, rng = self.shots[side], self.rng
-        free = [i for i in range(64) if shots[i] == 0]
-        hits = [i for i in range(64) if shots[i] == 2]
+        free = [i for i in range(SIZE * SIZE) if shots[i] == 0]
+        hits = [i for i in range(SIZE * SIZE) if shots[i] == 2]
         if level == 1:
             i = rng.choice(free)
         elif level == 2:
@@ -228,7 +228,7 @@ class SeaEngine:
         """Сильный бот: считает, в скольких допустимых расстановках оставшихся кораблей участвует каждая клетка."""
         enemy = -side
         lengths = [len(self._cells(enemy, sid)) for sid in range(1, len(FLEET) + 1) if not self._sunk(enemy, sid)]
-        score = [0] * 64
+        score = [0] * (SIZE * SIZE)
         for length in lengths:
             for horiz in (True, False):
                 for y in range(SIZE - (1 if horiz else length) + 1):
@@ -265,6 +265,8 @@ class SeaEngine:
 
     @classmethod
     def load(cls, d):
+        if len(d["ships"]["1"]) != SIZE * SIZE:      # партия со старым полем 8x8 - расставляем заново
+            return cls()
         e = cls.__new__(cls)
         e.rng = random
         e.turn, e.phase, e.winner, e.n, e.last = d["turn"], d["phase"], d.get("winner", 0), d.get("n", 0), d.get("last")
@@ -537,4 +539,204 @@ class MinesEngine:
         return e
 
 
-ENGINES = {"sea": SeaEngine, "rou": RouletteEngine, "mines": MinesEngine}
+# =====================================================================
+#                                 ДОМИНО
+# =====================================================================
+class DominoEngine:
+    """28 костей, по 7 каждому. Нет подходящей - берём из базара, базар пуст - пропуск.
+    Выиграл тот, кто первым выложил всё; при «рыбе» - у кого меньше очков на руках."""
+    kind = "domino"
+
+    def __init__(self, rng=random):
+        tiles = [[a, b] for a in range(7) for b in range(a, 7)]
+        rng.shuffle(tiles)
+        self.hands = {1: tiles[:7], -1: tiles[7:14]}
+        self.bone, self.chain, self.winner, self.over, self.n, self.last = tiles[14:], [], 0, False, 0, None
+        doubles = [(t[0], s) for s in (1, -1) for t in self.hands[s] if t[0] == t[1]]
+        self.turn = max(doubles)[1] if doubles else rng.choice((1, -1))
+
+    def ends(self, tile):
+        """К каким концам подходит кость."""
+        if not self.chain:
+            return ["r"]
+        return [e for e, v in (("l", self.chain[0][0]), ("r", self.chain[-1][1])) if v in tile]
+
+    def _can(self, side):
+        return any(self.ends(t) for t in self.hands[side])
+
+    def act(self, side, a):
+        if self.over:
+            raise GameError("Партия уже закончена.")
+        if self.turn != side:
+            raise GameError("Сейчас не твой ход.")
+        t, hand = a.get("t"), self.hands[side]
+        if t == "play":
+            i, end = a.get("i"), a.get("end")
+            if type(i) is not int or not 0 <= i < len(hand) or end not in self.ends(hand[i]):
+                raise GameError("Эта кость сюда не подходит.")
+            x, y = hand.pop(i)
+            if not self.chain:
+                self.chain = [[x, y]]
+            elif end == "l":
+                v = self.chain[0][0]
+                self.chain.insert(0, [x, y] if y == v else [y, x])
+            else:
+                v = self.chain[-1][1]
+                self.chain.append([x, y] if x == v else [y, x])
+            self.turn = -side
+        elif t == "draw":
+            if self._can(side) or not self.bone:
+                raise GameError("Брать из базара сейчас нельзя.")
+            hand.append(self.bone.pop())
+        elif t == "pass":
+            if self._can(side) or self.bone:
+                raise GameError("Пропускать ход сейчас нельзя.")
+            self.turn = -side
+        else:
+            raise GameError("Неизвестное действие.")
+        self.n += 1
+        self.last = {"n": self.n, "by": side, "t": t}
+        if not hand:
+            self.over, self.winner = True, side
+        elif not self.bone and not self._can(1) and not self._can(-1):
+            a1, b1 = (sum(map(sum, self.hands[s])) for s in (1, -1))
+            self.over, self.winner = True, 1 if a1 < b1 else -1 if b1 < a1 else 0
+
+    def bot_act(self, side, level=2):
+        hand = self.hands[side]
+        moves = [(i, e) for i, t in enumerate(hand) for e in self.ends(t)]
+        if not moves:
+            return self.act(side, {"t": "draw" if self.bone else "pass"})
+        if level == 1:
+            i, end = random.choice(moves)
+        else:       # сначала сбрасываем тяжёлые; сильный бот ещё бережёт разнообразие чисел на руках
+            def score(m):
+                t = hand[m[0]]
+                keep = sum(1 for j, o in enumerate(hand) if j != m[0] and (t[0] in o or t[1] in o))
+                return sum(t) + (3 if t[0] == t[1] else 0) + (2 * keep if level == 3 else 0)
+            i, end = max(moves, key=score)
+        self.act(side, {"t": "play", "i": i, "end": end})
+
+    def outcome(self):
+        if not self.over:
+            return None
+        res = {1: "1-0", -1: "0-1", 0: "1/2-1/2"}[self.winner]
+        return res, "fish" if all(self.hands.values()) else "domino"
+
+    def view(self, side):
+        return {"hand": self.hands[side], "ends": [self.ends(t) for t in self.hands[side]], "chain": self.chain,
+                "opp": len(self.hands[-side]), "bone": len(self.bone), "last": self.last,
+                "opp_hand": self.hands[-side] if self.over else None}
+
+    def dump(self):
+        return {"hands": _k(self.hands), "bone": self.bone, "chain": self.chain, "turn": self.turn,
+                "winner": self.winner, "over": self.over, "n": self.n, "last": self.last}
+
+    @classmethod
+    def load(cls, d):
+        e = cls.__new__(cls)
+        e.hands = _unk(d["hands"])
+        for k in ("bone", "chain", "turn", "winner", "over", "n", "last"):
+            setattr(e, k, d[k])
+        return e
+
+
+class LoneEngine(RouletteEngine):
+    """«Одинокая»: 1 боевой из 6. Перед выстрелом обязательно крутить барабан (шанс всегда 1 из 6).
+    Холостой в себя - ходишь ещё раз, холостой в соперника - ход переходит. Боевой решает партию."""
+    kind = "lone"
+    spun = False
+    max_hp = 1
+
+    def __init__(self, rng=random):
+        super().__init__(rng)
+        self.hp = {1: 1, -1: 1}
+        self._reload()
+
+    def _reload(self):
+        self.chamber = ["L"] + ["B"] * 5
+        self.rng.shuffle(self.chamber)
+        self.loaded, self.loads = {"live": 1, "blank": 5, "total": 6}, 1
+
+    def act(self, side, a):
+        if self.winner:
+            raise GameError("Партия уже закончена.")
+        if self.turn != side:
+            raise GameError("Сейчас не твой ход.")
+        if a.get("t") == "spin":
+            if self.spun:
+                raise GameError("Барабан уже прокручен, стреляй.")
+            self._reload()
+            self.spun = True
+            return
+        if not self.spun:
+            raise GameError("Сначала прокрути барабан.")
+        super().act(side, a)
+        self.spun = False
+
+    def bot_act(self, side, level=2):
+        if not self.spun:
+            return self.act(side, {"t": "spin"})
+        self.act(side, {"t": "shoot", "target": "self" if random.random() < (0.5, 0.7, 0.9)[level - 1] else "enemy"})
+
+    def view(self, side):
+        return {**super().view(side), "max_hp": 1, "spun": self.spun, "live": 1, "blank": 5}
+
+    def dump(self):
+        return {**super().dump(), "spun": self.spun}
+
+    @classmethod
+    def load(cls, d):
+        e = super().load(d)
+        e.spun = d.get("spun", False)
+        return e
+
+
+class Domino101(DominoEngine):
+    """Матч из нескольких раундов до 101 очка: победитель раунда получает очки с рук соперника (при «рыбе» - разницу)."""
+    kind = "dom101"
+    TARGET = 101
+
+    def __init__(self, rng=random):
+        super().__init__(rng)
+        self.score, self.round, self.result = {1: 0, -1: 0}, 1, None
+
+    def act(self, side, a):
+        super().act(side, a)
+        if not self.over:
+            return
+        pips = {s: sum(map(sum, self.hands[s])) for s in (1, -1)}
+        w = self.winner
+        points = abs(pips[1] - pips[-1]) if all(self.hands.values()) else pips[-w]
+        if w:
+            self.score[w] += points
+        self.result = {"round": self.round, "winner": w, "points": points if w else 0, "fish": all(self.hands.values())}
+        if w and self.score[w] >= self.TARGET:
+            return
+        score, rnd, res, n = self.score, self.round + 1, self.result, self.n
+        DominoEngine.__init__(self, random)
+        self.score, self.round, self.result, self.n = score, rnd, res, n
+        if w:
+            self.turn = w
+
+    def view(self, side):
+        r = self.result
+        return {**super().view(side), "score": {"me": self.score[side], "opp": self.score[-side]}, "round": self.round,
+                "target": self.TARGET, "result": r and {**r, "mine": r["winner"] == side}}
+
+    def outcome(self):
+        if not self.over:
+            return None
+        return ("1-0" if self.winner == 1 else "0-1"), "match"
+
+    def dump(self):
+        return {**super().dump(), "score": _k(self.score), "round": self.round, "result": self.result}
+
+    @classmethod
+    def load(cls, d):
+        e = super().load(d)
+        e.score, e.round, e.result = _unk(d["score"]), d["round"], d.get("result")
+        return e
+
+
+ENGINES = {"domino": DominoEngine, "lone": LoneEngine, "dom101": Domino101, "sea": SeaEngine, "rou": RouletteEngine, "mines": MinesEngine}
