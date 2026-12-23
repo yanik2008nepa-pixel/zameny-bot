@@ -256,6 +256,7 @@ def fix_data(d):
     d.setdefault("notified_days", {})  # дата ISO -> {"sig", "text"}: какие файлы замен уже известны, по каждому дню отдельно
     d.setdefault("prefs", {})  # chat_id -> {"morning"/"time"/"last": расписание на день, "evening"/"etime"/"elast": расписание на завтра}
     d.setdefault("stats", {"users": {}, "days": {}})
+    d.setdefault("nozam", {})  # user_id -> время, когда отключили доступ к заменам (игры остаются)
     d.setdefault("banned", {})  # user_id -> {"name": ..., "until": время конца бана или 0 = навсегда}
     d.setdefault("extra_urls", [])  # ссылки на файлы/папки Google Диска, добавленные админом командой /setfile
     d.setdefault("rooms_off", {"day": ""})  # админ выключил «кабинет на перемене» до 00:00 этого дня
@@ -1158,6 +1159,9 @@ def grant(uid: int, dur: int):
 
 
 def has_access(uid: int) -> bool:
+    """Доступ к заменам и остальным функциям бота. Играм он не нужен."""
+    if str(uid) in DATA["nozam"] and uid not in ADMIN_IDS:
+        return False
     acc = DATA["access"]
     if not acc["required"] or uid in ADMIN_IDS:
         return True
@@ -1292,6 +1296,49 @@ def lock_text(note: str = "") -> str:
     return f"{note}🔒 Доступ к боту по ключу.\n\nОтправь ключ сообщением (вид XXXX-XXXX).\n{who}"
 
 
+def games_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup([[GAMES_BUTTON]], resize_keyboard=True)
+
+
+def is_games_update(update: Update) -> bool:
+    """Всё, что относится к играм: кнопка «🎮 Игры», игровые команды, приглашения в партию."""
+    if update.callback_query:
+        return update.callback_query.data == "menu:x"
+    text = (update.message.text or "").strip() if update.message else ""
+    return bool(re.match(r"(?i)^(/(games|chess|checkers|pvz|myid)(@\w+)?\b|\W*игры\W*$|/start(@\w+)?\s+chess_[0-9a-f]{8}$)", text))
+
+
+async def nozam_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/zamoff <id> - отключить замены, /zamon <id> - вернуть, /zamlist - список (только админ)."""
+    if update.effective_user.id not in ADMIN_IDS:
+        return
+    cmd, args = update.message.text.split()[0].split("@")[0].lower(), context.args
+    if cmd == "/zamlist":
+        await update.message.reply_text("Без доступа к заменам:\n" + ("\n".join(DATA["nozam"]) or "никого"))
+        return
+    if len(args) != 1 or not args[0].isdigit():
+        await update.message.reply_text(f"Напиши так: {cmd} 123456789 (id человек узнаёт командой /myid)")
+        return
+    uid = int(args[0])
+    if uid in ADMIN_IDS:
+        await update.message.reply_text("У админа доступ отключить нельзя.")
+        return
+    if cmd == "/zamoff":
+        DATA["nozam"][str(uid)] = time.time()
+        note, kb = "🔒 Тебе отключили доступ к заменам. Игры по-прежнему доступны.", games_keyboard()
+        done = f"Готово: у {uid} больше нет доступа к заменам."
+    else:
+        if DATA["nozam"].pop(str(uid), None) is None:
+            await update.message.reply_text("У этого человека замены и не отключались.")
+            return
+        DATA["kb"].pop(str(uid), None)      # вернём полные кнопки
+        note, kb = "✅ Доступ к заменам вернули. Напиши /start.", None
+        done = f"Готово: {uid} снова может смотреть замены."
+    save_data()
+    await _safe_send(context.bot, uid, note, kb)
+    await update.message.reply_text(done)
+
+
 async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Пока включена проверка, без ключа бот ничего не делает (кроме приёма самого ключа)."""
     user = update.effective_user
@@ -1310,6 +1357,15 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await msg.reply_text(KEY_ERRORS[res])
                 raise ApplicationHandlerStop
         return
+    if is_games_update(update):
+        return  # игры открыты и без доступа
+    if str(uid) in DATA["nozam"]:
+        note = "🔒 Доступ к заменам отключён администратором. Игры доступны по кнопке «🎮 Игры»."
+        if update.callback_query:
+            await update.callback_query.answer(note, show_alert=True)
+        elif msg:
+            await msg.reply_text(note, reply_markup=games_keyboard())
+        raise ApplicationHandlerStop
     if update.callback_query:
         await update.callback_query.answer("🔒 Нужен ключ доступа. Отправь его боту сообщением.", show_alert=True)
         raise ApplicationHandlerStop
@@ -1330,7 +1386,7 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         raise ApplicationHandlerStop
     expired = str(uid) in acc["allowed"]  # запись есть, а доступа нет - значит срок вышел
     await msg.reply_text(lock_text("⌛ Срок твоего доступа закончился.\n\n" if expired else ""),
-                         reply_markup=ReplyKeyboardRemove())
+                         reply_markup=games_keyboard())
     raise ApplicationHandlerStop
 
 
@@ -3994,7 +4050,7 @@ async def kb_sync(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Telegram не меняет нижние кнопки сам: старые остаются, пока бот не пришлёт сообщение с новыми.
     Если у человека кнопки старой версии, один раз присылаем короткое сообщение с актуальными."""
     msg, user = update.effective_message, update.effective_user
-    if not msg or not user or DATA["kb"].get(str(user.id)) == KB_VERSION:
+    if not msg or not user or not has_access(user.id) or DATA["kb"].get(str(user.id)) == KB_VERSION:
         return
     DATA["kb"][str(user.id)] = KB_VERSION
     save_data()
@@ -5094,8 +5150,6 @@ async def serve_with_chess(app):
     def access_check(uid):
         if is_banned(uid):
             return "Доступ закрыт."
-        if not has_access(uid):
-            return "🔒 Нужен ключ доступа. Отправь его боту сообщением."
         return None
 
     chess = chess_web.ChessService(BOT_TOKEN, check_access=access_check, notify=notify, path=CHESS_FILE,
@@ -5162,6 +5216,7 @@ def main():
     app.add_handler(CommandHandler("ban", ban_cmd))
     app.add_handler(CommandHandler("unban", unban_cmd))
     app.add_handler(CommandHandler("banlist", banlist_cmd))
+    app.add_handler(CommandHandler(["zamoff", "zamon", "zamlist"], nozam_cmd))
     app.add_handler(CommandHandler("key", key_cmd))
     app.add_handler(CommandHandler("keys", keys_cmd))
     app.add_handler(CommandHandler(["grantall", "giveall"], grantall_cmd))

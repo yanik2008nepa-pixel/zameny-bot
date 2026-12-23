@@ -67,13 +67,13 @@ function audio() {
 }
 function rollFx() { spinDrum("roll"); if (!play("spin", 4)) [0, 1, 2, 3, 4].forEach((i) => tone(800, .04, .15, "square", i * .09)); }
 async function spinLone() {
-  if (busy || G.eng.spun) return;
+  if (busy) return;
   busy = true;
   try { applyGame((await api("/api/chess/act", { id: G.id, a: { t: "spin" } })).game); }
   catch (e) { toast(e.message); }
   busy = false; sync();
 }
-let wasSpun = false;
+let spins = 0;
 async function shoot(target) {
   if (busy) return;
   busy = true; audio(); tone(900, .05, .2, "square"); sync();
@@ -93,7 +93,7 @@ function build() {
   box.querySelectorAll("[data-a]").forEach((b) => { b.onclick = () => {
     audio(); const gun = box.querySelector(".gun"), a = b.dataset.a;
     if (a === "cyl") spinLone();
-    else if (a === "ham") { cocked = true; gun.classList.add("cock"); tone(420, .07, .3, "square"); }
+    else if (a === "ham") { cocked = true; gun.classList.add("cock"); tone(1800, .03, .35, "square"); tone(900, .08, .4, "square", .09); try { tg.HapticFeedback.impactOccurred("medium"); } catch (e) {} sync(); }
     else if (!cocked) toast("Сначала взведите молоток.");
     else { cocked = false; gun.classList.add("pull"); shoot(target); }
   }; });
@@ -144,14 +144,16 @@ function sync() {
   const lone = G.kind === "lone";
   box.querySelector('[data-a="cyl"]').style.display = lone ? "" : "none";
   box.querySelector(".b").style.gridTemplateColumns = lone ? "" : "1fr 1.3fr";
-  if (lone && e && e.spun && !wasSpun) { rollFx(); box.querySelector(".msg").textContent = "Барабан прокручен. Шанс 1 из 6."; }
-  else if (lone && e && !e.spun && G.status === "active" && Date.now() >= until) box.querySelector(".info").textContent = "Сначала нажмите «Цилиндр»";
-  wasSpun = !!(e && e.spun);
+  if (lone && e) {
+    box.querySelector(".info").textContent = !e.drop && !e.spun && G.status === "active" ? "Сначала нажмите «Цилиндр»" : `Шанс выстрела: 1 из ${e.left}`;
+    if (seen !== null && e.spins > spins) { rollFx(); box.querySelector(".msg").textContent = "Барабан прокручен."; }
+    spins = e.spins;
+  }
   const last = e && e.last, n = last ? last.n : 0;
   if (seen !== null && n > seen) event(last, last.by === mineSide);
   else if (seen === null && G.status === "active") box.querySelector(".msg").textContent = "Барабан заряжен. Порядок патронов неизвестен.";
   seen = n;
-  const off = () => { if (box) box.querySelectorAll("[data-t], [data-a]").forEach((b) => { b.disabled = busy || G.status !== "active" || G.turn !== G.you || Date.now() < until || (lone && e && (b.dataset.a === "cyl" ? e.spun : b.dataset.a && !e.spun)); }); };
+  const off = () => { if (box) box.querySelectorAll("[data-t], [data-a]").forEach((b) => { b.disabled = busy || G.status !== "active" || G.turn !== G.you || Date.now() < until || (b.dataset.a === "ham" && cocked) || (lone && e && !e.drop && b.dataset.a && (b.dataset.a !== "cyl" && !e.spun)); }); };
   off(); if (Date.now() < until) later(sync, until - Date.now() + 20);
 }
 function close() { timers.forEach(clearTimeout); timers = []; until = 0; ambience(false); if (box) box.remove(); box = null; gid = null; document.body.classList.remove("rou"); }

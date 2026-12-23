@@ -67,9 +67,9 @@ def load_sounds():
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # без похожих символов (0/O, 1/I)
 EMOTE_GAP = 10                         # не чаще одной фразы/эмодзи в N секунд от игрока
-PHRASES = ["Ты у меня получишь", "Ха-ха-ха", "Ты проиграешь", "Хороший ход!", "Давай быстрее", "Ой...", "Это была ошибка", "Сдавайся"]
-EMOJIS = ["👍", "💪", "🖕", "👎", "🥴", "🫤", "😳"]
-COMBOS = ["🫵🤡", "💪😎", "😳🫵", "👎🤡"]
+PHRASES = ["Ты у меня получишь", "Ха-ха-ха", "Ты проиграешь", "И это всё?", "Ну-ну", "Сам напросился", "Ой, как жаль", "Это был твой план?", "Мне даже неловко", "Можешь уже сдаваться", "Учись, пока я жив"]
+EMOJIS = ["👍", "💪", "🖕", "👎", "🥴", "🫤", "😳", "😂", "😎", "🤔", "😡", "😭", "🤯", "😏", "🙈", "🔥", "💀", "👏", "🤝", "🤡", "🫡", "🥱", "🎉"]
+COMBOS = ["🫵🤡", "💪😎", "😳🫵", "👎🤡", "😂👉", "🔥💪", "💀⚰️", "🤔❓", "👏👏", "🥱💤", "😭🙏", "🎉🏆"]
 EMOTES = {f"p{i}": t for i, t in enumerate(PHRASES)}
 EMOTES.update({f"e{i}": t for i, t in enumerate(EMOJIS)})
 EMOTES.update({f"c{i}": t for i, t in enumerate(COMBOS)})
@@ -519,6 +519,8 @@ class ChessService:
             g.white = me
         else:
             g.black = me
+        if kind == "lone":
+            g.eng.drop = bool(body.get("drop"))
         if mode == "solo":                                  # сапёр в одиночку
             g.white, g.black, g.status = me, None, "active"
             g.black = None
@@ -723,6 +725,8 @@ class ChessService:
 
     def _make_rematch(self, old: Game) -> Game:
         g = Game(secrets.token_hex(4), old.mode, old.level, old.kind)
+        if old.kind == "lone":
+            g.eng.drop = old.eng.drop
         if old.mode == "solo":
             g.white, g.status = old.white, "active"
             g.eng._solo = True

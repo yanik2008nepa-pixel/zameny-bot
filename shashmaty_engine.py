@@ -460,7 +460,7 @@ class Board:
         saved = [(s, self.b[s]) for s, _o, _n in changes]
         self.apply_chaos_raw(changes)
         try:
-            return not any(self.is_mate(1 if self.b[s] > 0 else -1) for s, _ in kings)
+            return not any(self.in_check(1 if self.b[s] > 0 else -1) for s, _ in kings)
         finally:
             for s, v in saved:
                 self.b[s] = v
@@ -471,7 +471,7 @@ class Board:
 
     def random_chaos(self, rng=random):
         """Случайное вмешательство Хаоса: по одной шахматной фигуре каждой стороны превращается в другую.
-        Не создаёт второго короля и не создаёт короля, которому сразу мат."""
+        Не создаёт второго короля и не создаёт короля под шахом."""
         def pick(allow_king):
             changes = []
             for color in (1, -1):

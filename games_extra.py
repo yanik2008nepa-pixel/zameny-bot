@@ -646,6 +646,8 @@ class LoneEngine(RouletteEngine):
     Холостой в себя - ходишь ещё раз, холостой в соперника - ход переходит. Боевой решает партию."""
     kind = "lone"
     spun = False
+    drop = False      # режим «понижение шанса»: крутить не обязательно, после холостого патронов остаётся меньше
+    spins = 0
     max_hp = 1
 
     def __init__(self, rng=random):
@@ -664,31 +666,47 @@ class LoneEngine(RouletteEngine):
         if self.turn != side:
             raise GameError("Сейчас не твой ход.")
         if a.get("t") == "spin":
-            if self.spun:
-                raise GameError("Барабан уже прокручен, стреляй.")
-            self._reload()
+            old = self.chamber.index("L") if len(self.chamber) == 6 else -1
+            self._reload()          # боевой патрон действительно встаёт на новое место (крутить можно сколько угодно)
+            if old >= 0:            # барабан полный: новое место всегда отличается от прежнего, шанс остаётся 1 из 6
+                new = self.rng.choice([i for i in range(6) if i != old])
+                self.chamber = ["L" if i == new else "B" for i in range(6)]
             self.spun = True
+            self.spins += 1
             return
-        if not self.spun:
+        if not self.spun and not self.drop:
             raise GameError("Сначала прокрути барабан.")
         super().act(side, a)
         self.spun = False
 
     def bot_act(self, side, level=2):
-        if not self.spun:
+        left = len(self.chamber)
+        if not self.drop:
+            if not self.spun:
+                return self.act(side, {"t": "spin"})
+            target = "self" if random.random() < (0.5, 0.7, 0.9)[level - 1] else "enemy"
+        elif level == 1:
+            target = random.choice(("self", "enemy"))
+        elif left <= 2:
+            target = "enemy"
+        elif left == 3 and random.random() < 0.5:
             return self.act(side, {"t": "spin"})
-        self.act(side, {"t": "shoot", "target": "self" if random.random() < (0.5, 0.7, 0.9)[level - 1] else "enemy"})
+        else:
+            target = "self"
+        self.act(side, {"t": "shoot", "target": target})
 
     def view(self, side):
-        return {**super().view(side), "max_hp": 1, "spun": self.spun, "live": 1, "blank": 5}
+        left = len(self.chamber) if self.drop else 6
+        return {**super().view(side), "max_hp": 1, "spun": self.spun, "drop": self.drop, "spins": self.spins,
+                "live": 1, "blank": left - 1, "left": left}
 
     def dump(self):
-        return {**super().dump(), "spun": self.spun}
+        return {**super().dump(), "spun": self.spun, "drop": self.drop, "spins": self.spins}
 
     @classmethod
     def load(cls, d):
         e = super().load(d)
-        e.spun = d.get("spun", False)
+        e.spun, e.drop, e.spins = d.get("spun", False), d.get("drop", False), d.get("spins", 0)
         return e
 
 
