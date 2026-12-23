@@ -138,7 +138,7 @@ function camera(vp, table, key, parent) {
   if (cam.key !== key) cam = { key, s: 1, x: 0, y: 0, auto: true };
   const draw = () => { table.style.transform = `translate(-50%, -50%) translate(${cam.x}px, ${cam.y}px) scale(${cam.s})`; };
   const fit = () => { cam.auto = true; cam.x = cam.y = 0; cam.s = Math.min(1.5, (vp.clientWidth - 16) / table.offsetWidth, (vp.clientHeight - 16) / table.offsetHeight) || 1; draw(); };
-  const zoom = (k) => { const s = Math.max(.35, Math.min(3, cam.s * k)); cam.x *= s / cam.s; cam.y *= s / cam.s; cam.s = s; cam.auto = false; draw(); };
+  const zoom = (k) => { const s = Math.max(.15, Math.min(3, cam.s * k)); cam.x *= s / cam.s; cam.y *= s / cam.s; cam.s = s; cam.auto = false; draw(); };
   const pts = new Map();
   const gap = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   vp.onpointerdown = (ev) => { pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); vp.setPointerCapture(ev.pointerId); };
@@ -162,12 +162,10 @@ function domino(e) {
     const r = e.result; if (r) box.appendChild(el("h4", "", `Раунд ${r.round}: ${r.fish ? "рыба, " : ""}${!r.winner ? "ничья" : (r.mine ? "вам" : "сопернику") + " +" + r.points}`));
   }
   const vp = el("div", "vp"), table = el("div", "table"); vp.appendChild(table); box.appendChild(vp);
-  // змейка, как на настоящем столе: каждый следующий ряд идёт в обратную сторону
-  for (let k = 0; k < e.chain.length; k += 6) {
-    const back = (k / 6) % 2 === 1, row = el("div", "line" + (back ? " back" : "") + (e.chain.length <= 6 ? " one" : ""));
-    e.chain.slice(k, k + 6).forEach(([a, b]) => row.appendChild(a === b ? bone(a, b, true) : back ? bone(b, a) : bone(a, b)));
-    table.appendChild(row);
-  }
+  // одна прямая цепочка: влево и вправо без переносов, длинную можно двигать и масштабировать
+  const line = el("div", "line");
+  e.chain.forEach(([a, b]) => line.appendChild(bone(a, b, a === b)));
+  if (e.chain.length) table.appendChild(line);
   if (!e.chain.length) table.appendChild(el("span", "", "Стол пуст"));
   camera(vp, table, G.id + ":" + (e.round || 1), box);
   if (e.opp_hand && G.status === "over") { box.appendChild(el("h4", "", "Кости соперника")); const o = el("div", "hand"); e.opp_hand.forEach(([a, b]) => o.appendChild(bone(a, b, true))); box.appendChild(o); }
