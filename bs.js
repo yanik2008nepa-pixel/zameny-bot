@@ -18,25 +18,17 @@ const CSS = `body.bs #bwrap, body.bs .player { display:none }
 #bs .dark { inset:0; background:#000; opacity:0; pointer-events:none } #bs .dark.go { animation:dk 1.4s } @keyframes dk { 40% { opacity:.92 } }
 #bs .fly { z-index:5; height:110px; translate:-50% -50%; transition:all .5s; filter:drop-shadow(0 0 14px #ffd34d88) }
 #bs .hp { font-size:15px; font-weight:700; text-shadow:0 0 6px #000; z-index:3 } #bs .hp.o { top:2%; left:0; right:0; text-align:center } #bs .hp.m { bottom:6%; left:0; right:0; text-align:center }
-#bs .msg { left:4%; right:4%; top:51%; text-align:center; font-weight:800; font-size:16px; text-shadow:0 0 8px #000,0 0 3px #000; pointer-events:none; z-index:6 }
+#bs .msg { left:4%; right:4%; top:47%; text-align:center; font-weight:800; font-size:16px; text-shadow:0 0 8px #000,0 0 3px #000; pointer-events:none; z-index:6 }
 #bs .info { bottom:1%; left:0; right:0; text-align:center; font-size:12px; opacity:.8 }
-#bs .room { left:0; top:0; width:100%; height:44%; object-fit:cover; object-position:50% 40%; transition:filter .3s; -webkit-mask-image:linear-gradient(#000 85%,transparent) } #bs .room.on { filter:brightness(1.3) } #bs .tint { opacity:0; pointer-events:none; -webkit-mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 60%,transparent); mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 60%,transparent); filter:sepia(1) saturate(6) hue-rotate(-45deg) brightness(.9) }
-#bs .tint.hurt { animation:red2 1s } @keyframes red2 { 15%,55% { opacity:.85 } }
-#bs .foe { display:none } #bs .table { left:0; right:0; top:40%; bottom:0; border:0; clip-path:polygon(11% 0,89% 0,100% 100%,0 100%); background:#4a2c17 }
-#bs .felt { left:0; right:0; top:40.8%; bottom:0; clip-path:polygon(12.5% 0,87.5% 0,97.5% 100%,2.5% 100%); background-size:cover; box-shadow:inset 0 0 60px #000 }
-#bs .row { overflow:visible } #bs .row img { min-width:0; flex:0 1 auto } #bs .row.o { top:43%; left:14%; right:14% } #bs .row.m { left:6%; right:6%; bottom:19% }
-#bs .eff { left:5%; right:5%; bottom:4.5%; font-size:12px; line-height:1.35; text-align:center; background:#000a; border-radius:10px; padding:4px 8px; z-index:4 } #bs .eff:empty { display:none }
-#bs .hp.m { bottom:14.5% }
 #bs .aim { left:6%; right:6%; top:73%; display:none; gap:8px; z-index:7 } #bs .aim.on { display:flex } #bs .aim button { flex:1; font:inherit; font-weight:700; padding:13px 4px; border-radius:12px; border:1px solid #c99a4a; background:#1c130dee; color:#f6e3c0 }`;
-const DESC = { glass: "показала патрон в стволе", beer: "выбрасывает патрон из ствола", cigs: "+1 заряд жизни", cuffs: "соперник пропускает следующий ход", saw: "следующий выстрел наносит двойной урон", phone: "подсказал один из следующих патронов", inverter: "боевой и холостой меняются местами", adren: "крадёт предмет соперника", pills: "риск: +2 или −1 жизнь" };
-let eff = [], box, gid, seen, secretN, until = 0, timers = [], steal = false, busy = false, ac, buf = {};
+let box, gid, seen, secretN, until = 0, timers = [], steal = false, busy = false, ac, buf = {};
 const q = (s) => box.querySelector(s);
 const later = (fn, ms) => timers.push(setTimeout(() => { if (box) fn(); }, ms));
 function audio() {
   try {
     if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
     ac.resume();
-    ["shot", "click", "reload"].forEach((n) => { if (n in buf) return; buf[n] = null; fetch("/chess/snd/" + n + ".mp3").then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a, (b) => { buf[n] = b; })).catch(() => { delete buf[n]; }); });
+    ["shot", "click", "spin"].forEach((n) => { if (n in buf) return; buf[n] = null; fetch("/chess/snd/" + n + ".mp3").then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a, (b) => { buf[n] = b; })).catch(() => { delete buf[n]; }); });
   } catch (e) {}
 }
 function play(n, v = 1) { if (!ac || !buf[n]) return; const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = buf[n]; g.gain.value = v; s.connect(g).connect(ac.destination); s.start(); }
@@ -50,8 +42,8 @@ async function act(a) {
 function build() {
   if (!$("bs-css")) { const s = el("style"); s.id = "bs-css"; s.textContent = CSS; document.head.appendChild(s); }
   box = el("div"); box.id = "bs";
-  box.innerHTML = `<img class="room" src="${BSA.room}"><img class="room tint" src="${BSA.room}"><div class="foe"><div class="b"></div><div class="h"></div></div><div class="table"></div><div class="felt" style="background-image:url(${BSA.felt})"></div><div class="lamp"></div><div class="row o"></div>
-<div class="gun"><img src="${BSA.gun}"><div class="flash"></div></div><div class="row m"></div><div class="hp o"></div><div class="hp m"></div><div class="info"></div><div class="eff"></div><div class="msg"></div>
+  box.innerHTML = `<div class="foe"><div class="b"></div><div class="h"></div></div><div class="table"></div><div class="lamp"></div><div class="row o"></div>
+<div class="gun"><img src="${BSA.gun}"><div class="flash"></div></div><div class="row m"></div><div class="hp o"></div><div class="hp m"></div><div class="info"></div><div class="msg"></div>
 <div class="aim"><button data-t="enemy">🎯 В соперника</button><button data-t="self">💀 В себя</button></div><div class="red"></div><div class="dark"></div>`;
   $("bwrap").before(box);
   box.addEventListener("pointerdown", audio);
@@ -73,45 +65,31 @@ function items(e) {
   });
 }
 function fly(item, mine, from) {
-  const f = el("img", "fly"); if (!mine) f.style.height = "150px"; f.src = BSA[item]; f.style.left = "50%"; f.style.top = from || (mine ? "86%" : "41%"); box.appendChild(f);
+  const f = el("img", "fly"); f.src = BSA[item]; f.style.left = "50%"; f.style.top = from || (mine ? "86%" : "41%"); box.appendChild(f);
   void f.offsetWidth; f.style.top = "55%";
   later(() => { f.style.top = mine ? "70%" : "30%"; f.style.rotate = item === "beer" || item === "adren" ? "-110deg" : item === "saw" ? "25deg" : "12deg"; }, 650);
   later(() => { f.style.opacity = 0; f.style.scale = .5; }, 1250); later(() => f.remove(), 1800);
 }
-// передёргивание: цевьё назад, виден патрон (белый - боевой, чёрный - холостой), потом пустой патронник и обратно
-function pic(k) { q(".gun img").src = BSA[k]; }
-function rack(shell) {
-  play("reload"); anim(".gun", "pump"); pic(shell === "L" ? "gunlive" : "gunblank");
-  later(() => pic("gunopen"), 800); later(() => pic("gun"), 1200);
-}
-let queue = 0;
-function enqueue(x, mine) {
-  const wait = Math.max(0, queue - Date.now()), len = x.t === "use" ? 2200 : 3600;
-  queue = Date.now() + wait + len; until = queue;
-  later(() => event(x, mine), wait);
-}
 function event(x, mine) {
   const who = mine ? "Вы" : "Соперник", shellName = x.shell === "L" ? "боевой" : "холостой";
-  eff.push(`${who}: ${x.t === "use" ? NAMES[x.stolen || x.item] + " — " + DESC[x.stolen || x.item] : ""}`);
-  if (x.t !== "use") { eff.pop(); if (!(x.target === "self" && x.shell === "B") && !x.skipped) eff = []; }
-  q(".eff").innerHTML = eff.join("<br>");
+  until = Date.now() + 2600;
   if (x.t === "use") {
     const k = x.stolen || x.item;
     if (x.stolen) { fly("adren", mine); later(() => fly(k, mine, mine ? "41%" : "86%"), 500); } else fly(k, mine);
     q(".msg").textContent = `${who}: ${x.stolen ? "адреналин → " : ""}${NAMES[k]}` + (k === "beer" ? ` · выброшен ${shellName}` : "") + (x.heal ? ` · ${x.heal > 0 ? "+2" : "−1"} HP` : "") + (k === "inverter" ? " · патрон перевёрнут" : "");
-    if (k === "beer") later(() => rack(x.shell), 600);
+    if (k === "beer") later(() => { anim(".gun", "pump"); play("spin", 4); }, 600);
     if (k === "cuffs" || k === "saw") later(() => play("click", 1.5), 600);
-    if (x.heal < 0) later(() => anim(mine ? ".red" : ".tint", mine ? "go" : "hurt"), 1100);
+    if (x.heal < 0) later(() => anim(mine ? ".red" : ".foe", mine ? "go" : "hurt"), 1100);
   } else {
     const atMe = mine === (x.target === "self"), gun = q(".gun");
     gun.classList.add(atMe ? "self" : "enemy"); gun.classList.toggle("sawed", !!x.sawed);
     q(".msg").textContent = who + (x.target === "self" ? " — в себя…" : mine ? " — в соперника…" : " — в вас…");
     later(() => {
-      if (x.dmg) { play("shot"); anim(".gun", "bang"); anim(".gun", "kick"); if (atMe) anim(".red", "go"); else anim(".tint", "hurt"); haptic("err"); }
+      if (x.dmg) { play("shot"); anim(".gun", "bang"); anim(".gun", "kick"); if (atMe) anim(".red", "go"); else anim(".foe", "hurt"); haptic("err"); }
       else play("click", 1.5);
       q(".msg").textContent = (x.dmg ? `💥 Боевой! −${x.dmg}` : "Щёлк… холостой") + (x.skipped ? (mine ? " · соперник в наручниках" : " · вы в наручниках") : "");
     }, 900);
-    later(() => { gun.classList.remove("self", "enemy", "kick", "bang", "sawed"); rack(x.shell); }, 2000);
+    later(() => { gun.classList.remove("self", "enemy", "kick", "bang", "sawed"); anim(".gun", "pump"); play("spin", 3); }, 2000);
   }
   if (x.round_won || x.reload) later(() => {
     anim(".dark", "go");
@@ -122,13 +100,13 @@ function sync() {
   if (!G || G.kind !== "buck") return close();
   if (!box) build();
   document.body.classList.add("bs");
-  if (gid !== G.id) { gid = G.id; seen = secretN = null; until = 0; timers.forEach(clearTimeout); timers = []; steal = false; eff = []; queue = 0; q(".eff").textContent = ""; q(".msg").textContent = ""; }
+  if (gid !== G.id) { gid = G.id; seen = secretN = null; until = 0; timers.forEach(clearTimeout); timers = []; steal = false; q(".msg").textContent = ""; }
   const e = G.eng; if (!e || G.status === "waiting") return;
   const mine = G.you === "w" ? 1 : -1, x = e.last, n = x ? x.n : 0;
-  if (seen !== null && n > seen) enqueue(x, x.by === mine);
+  if (seen !== null && n > seen) event(x, x.by === mine);
   else if (seen === null) q(".msg").textContent = `Заряжено: боевых ${e.loaded.live}, холостых ${e.loaded.blank}. Нажмите на дробовик.`;
   seen = n;
-  if (e.secret && e.secret.n !== secretN) { if (secretN !== null) later(() => { toast(e.secret.text); if (e.secret.text.startsWith("Патрон в стволе")) rack(e.secret.text.includes("боевой") ? "L" : "B"); }, 1400); secretN = e.secret.n; } else if (secretN === null) secretN = 0;
+  if (e.secret && e.secret.n !== secretN) { if (secretN !== null) later(() => toast(e.secret.text), 1000); secretN = e.secret.n; } else if (secretN === null) secretN = 0;
   items(e);
   const hp = (v) => "⚡".repeat(Math.max(0, v)) + "▫".repeat(e.max - Math.max(0, v));
   q(".hp.o").textContent = `${(G.you === "w" ? G.black : G.white) || "…"}  ${hp(e.hp.opp)}${e.cuffed === "opp" ? "  ⛓" : ""}`;
