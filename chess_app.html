@@ -223,6 +223,7 @@
       <button data-v="domino">🁫 Домино</button>
       <button data-v="dom101">🁫 Домино 101</button>
       <button data-v="lone">🎲 Одинокая</button>
+      <button data-v="buck">💥 Дробовик</button>
     </div>
     <div class="seg" id="seg-drop" style="margin:0 0 10px;font-size:13px"><button data-v="0">Крутить каждый ход</button><button data-v="1">Понижение шанса</button></div>
     <div id="game-hint" class="empty" style="margin:-4px 0 10px"></div>
@@ -279,6 +280,8 @@
 <div id="ghost" class="pc" hidden></div>
 
 <script src="/chess/roulette.js?v=11"></script>
+<script src="/chess/bsassets.js?v=1"></script>
+<script src="/chess/bs.js?v=1"></script>
 <script src="/chess/games.js?v=7"></script>
 <script>
 "use strict";
@@ -291,7 +294,7 @@ if (!initData && qs.get("dev")) initData = "dev:" + qs.get("dev") + ":Player" + 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F" };   // у обоих цветов закрашенные фигуры
 const LEVELS = { 1: "Новичок", 2: "Любитель", 3: "Сильный" };
-const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки", shashmaty: "🌀 Шашхматы", rou: "🔫 Рулетка", sea: "🚢 Морской бой", mines: "💣 Сапёр", domino: "🁫 Домино", dom101: "🁫 Домино 101", lone: "🎲 Одинокая рулетка" };
+const TITLES = { chess: "♟ Шахматы", checkers: "🔴 Шашки", shashmaty: "🌀 Шашхматы", rou: "🔫 Рулетка", sea: "🚢 Морской бой", mines: "💣 Сапёр", domino: "🁫 Домино", dom101: "🁫 Домино 101", lone: "🎲 Одинокая рулетка", buck: "💥 Дробовик" };
 const FILES = "abcdefgh";
 const VAL = { chess: { p: 1, n: 3, b: 3, r: 5, q: 9 }, checkers: { m: 1, k: 3 }, shashmaty: { m: 1, d: 3, p: 1, n: 3, b: 3, r: 5, q: 9 } };   // для подсчёта «+N» у взятых фигур
 const FX = { glyphs: ["✦", "✧", "✶"], colors: ["#ffd84d", "#fff3b0", "#ffb300", "#ff9d3d"], ring: "#ffd84d" };   // частицы при взятии
@@ -447,6 +450,7 @@ function resultText() {
   const you = G.you, w = G.result === "1-0" ? "w" : G.result === "0-1" ? "b" : null;
   const won = w && w === you;
   switch (G.reason) {
+    case "buck": return won ? "Матч ваш! 🎉" : "Матч проигран";
     case "match": return won ? "Матч ваш! 101 очко 🎉" : "Соперник первым набрал 101";
     case "domino": return won ? "Домино! Победа 🎉" : "Соперник выложил все кости";
     case "fish": return "Рыба! " + (won ? "Вы победили 🎉" : G.result === "1/2-1/2" ? "Ничья" : "Победил соперник");
@@ -541,6 +545,7 @@ function renderAll() {
   renderStatus(); renderPlayers(); renderBoard(); renderActions(); renderEmoteBtn();
   Roulette.sync();
   Extra.sync();
+  BS.sync();
 }
 
 // ---------- платные анимации ----------
@@ -747,7 +752,7 @@ async function poll(my, id) {
 
 async function showLobby() {
   if (G && G.status === "over" && G.rematch && /offered|waiting/.test(G.rematch.state)) api("/api/chess/rematch/answer", { id: G.id, accept: false }).catch(() => {});
-  pollId++; if (pollCtl) pollCtl.abort(); G = null; fxTok++; fxClear(); closeEmotes(); clearBubbles(); Roulette.close(); Extra.close(); $("chaosbox").textContent = ""; chaosSq = new Set();
+  pollId++; if (pollCtl) pollCtl.abort(); G = null; fxTok++; fxClear(); closeEmotes(); clearBubbles(); Roulette.close(); Extra.close(); BS.close(); $("chaosbox").textContent = ""; chaosSq = new Set();
   document.body.classList.remove("fx");
   show("lobby"); markSegs();
   const box = $("mine");

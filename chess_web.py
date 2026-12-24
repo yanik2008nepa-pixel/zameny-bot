@@ -30,8 +30,8 @@ INIT_DATA_MAX_AGE = 2 * 24 * 3600     # сколько суток действу
 POLL_SECONDS = 25                      # сколько сервер держит запрос, ожидая хода соперника
 NOTIFY_GAP = 45                        # не чаще раза в N секунд напоминаем о ходе в одной партии
 LEVEL_NAMES = {1: "Новичок", 2: "Любитель", 3: "Сильный"}
-KINDS = ("chess", "checkers", "shashmaty", "sea", "rou", "mines", "domino", "lone", "dom101")      # какие игры есть в приложении
-EXTRA = ("sea", "rou", "mines", "domino", "lone", "dom101")      # игры без шахматной доски: морской бой, русская рулетка, сапёр (движки в games_extra.py)
+KINDS = ("chess", "checkers", "shashmaty", "sea", "rou", "mines", "domino", "lone", "dom101", "buck")      # какие игры есть в приложении
+EXTRA = ("sea", "rou", "mines", "domino", "lone", "dom101", "buck")      # игры без шахматной доски: морской бой, русская рулетка, сапёр (движки в games_extra.py)
 # звуки: файл sounds.zip рядом с ботом (mp3). Победителю в конце партии - WIN_SOUND, проигравшему - LOSE_SOUND,
 # при вмешательстве Хаоса в Шашхматах - случайный из остальных
 SOUNDS_ZIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds.zip")
@@ -867,7 +867,7 @@ class ChessService:
             return "Все корабли соперника потоплены. Ты победил 🎉" if won else "Твой флот потоплен. Ты проиграл."
         if g.reason == "hp":
             return "Соперник выбыл. Ты победил 🎉" if won else "У тебя не осталось HP. Ты проиграл."
-        if g.reason in ("cleared", "mines", "time", "opened", "domino", "fish", "match") and not draw:
+        if g.reason in ("cleared", "mines", "time", "opened", "domino", "fish", "match", "buck") and not draw:
             return "Ты победил 🎉" if won else "Ты проиграл."
         if g.reason == "boom":
             return "Ты подорвался на мине."
@@ -1004,5 +1004,10 @@ def register(app, service: ChessService, html_path: str):
         return web.FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), "games.js"), headers={"Cache-Control": "no-cache"})
 
     app.router.add_get("/chess/games.js", h_games)
+    async def h_bs(request):
+        return web.FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), request.path.rsplit("/", 1)[1]), headers={"Cache-Control": "no-cache"})
+
+    app.router.add_get("/chess/bs.js", h_bs)
+    app.router.add_get("/chess/bsassets.js", h_bs)
     app.router.add_post("/api/chess/rematch/answer", h_rematch_answer)
     app.router.add_get("/chess/snd/{name}", h_snd)

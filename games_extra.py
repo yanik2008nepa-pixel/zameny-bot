@@ -757,4 +757,176 @@ class Domino101(DominoEngine):
         return e
 
 
-ENGINES = {"domino": DominoEngine, "lone": LoneEngine, "dom101": Domino101, "sea": SeaEngine, "rou": RouletteEngine, "mines": MinesEngine}
+ITEMS = ["glass", "beer", "cigs", "cuffs", "saw", "phone", "inverter", "adren", "pills"]
+
+
+class BuckEngine:
+    """Дробовик и предметы. Матч до двух побед в раундах. Порядок патронов знает только сервер."""
+    kind = "buck"
+
+    def __init__(self, rng=random):
+        self.wins, self.round, self.n, self.last = {1: 0, -1: 0}, 0, 0, None
+        self.secret, self.winner, self.turn = {1: None, -1: None}, 0, rng.choice((1, -1))
+        self._new_round()
+
+    def _new_round(self):
+        self.round += 1
+        self.max = random.randint(2, 4)
+        self.hp, self.items = {1: self.max, -1: self.max}, {1: [], -1: []}
+        self.cuffed, self.saw = 0, False
+        self._load()
+
+    def _load(self):
+        total = random.randint(2, 8)
+        live = max(1, total // 2)
+        self.chamber = ["L"] * live + ["B"] * (total - live)
+        random.shuffle(self.chamber)
+        self.loaded = {"live": live, "blank": total - live}
+        self.known = {1: None, -1: None}
+        add = random.randint(1, 3) if self.round == 1 else random.randint(2, 4)
+        for s in (1, -1):
+            self.items[s] = (self.items[s] + [random.choice(ITEMS) for _ in range(add)])[:8]
+
+    def _tell(self, side, text):
+        self.secret[side] = {"n": self.n, "text": text}
+
+    def _event(self, **kw):
+        self.last = {"n": self.n, "reload": None, **kw}
+
+    def act(self, side, a):
+        if self.winner:
+            raise GameError("Партия уже закончена.")
+        if self.turn != side:
+            raise GameError("Сейчас не твой ход.")
+        if a.get("t") == "use":
+            self._use(side, a.get("item"), a.get("steal"))
+        elif a.get("t") == "shoot" and a.get("target") in ("self", "enemy"):
+            self._shoot(side, a["target"])
+        else:
+            raise GameError("Неизвестное действие.")
+
+    def _use(self, side, item, steal):
+        if item not in self.items[side]:
+            raise GameError("У тебя нет такого предмета.")
+        eff = item
+        if item == "adren":
+            if steal == "adren" or steal not in self.items[-side]:
+                raise GameError("Выбери предмет соперника.")
+            eff = steal
+        if eff == "cuffs" and self.cuffed:
+            raise GameError("Наручники уже надеты.")
+        if eff == "saw" and self.saw:
+            raise GameError("Ствол уже спилен.")
+        self.items[side].remove(item)
+        if item == "adren":
+            self.items[-side].remove(eff)
+        self.n += 1
+        ev = {"by": side, "t": "use", "item": item, "stolen": eff if item == "adren" else None}
+        name = {"L": "боевой", "B": "холостой"}
+        if eff == "glass":
+            self.known[side] = self.chamber[0]
+            self._tell(side, "Патрон в стволе: " + name[self.chamber[0]])
+        elif eff == "beer":
+            ev["shell"] = self.chamber.pop(0)
+            self.known = {1: None, -1: None}
+        elif eff == "cigs":
+            self.hp[side] = min(self.max, self.hp[side] + 1)
+        elif eff == "cuffs":
+            self.cuffed = -side
+        elif eff == "saw":
+            self.saw = True
+        elif eff == "phone":
+            if len(self.chamber) < 2:
+                self._tell(side, "Голос в трубке: «Тебе не повезло…»")
+            else:
+                i = random.randrange(1, len(self.chamber))
+                self._tell(side, f"Голос в трубке: «Патрон №{i + 1} — {name[self.chamber[i]]}»")
+        elif eff == "inverter":
+            self.chamber[0] = "B" if self.chamber[0] == "L" else "L"
+            for s in (1, -1):
+                if self.known[s]:
+                    self.known[s] = self.chamber[0]
+        elif eff == "pills":
+            ev["heal"] = 2 if random.random() < 0.5 else -1
+            self.hp[side] = min(self.max, self.hp[side] + ev["heal"])
+        self._event(**ev)
+        self._after(side)
+
+    def _shoot(self, side, target):
+        shell = self.chamber.pop(0)
+        aim = side if target == "self" else -side
+        dmg = (2 if self.saw else 1) if shell == "L" else 0
+        self.hp[aim] -= dmg
+        sawed, self.saw = self.saw, False
+        self.known = {1: None, -1: None}
+        self.n += 1
+        keep = target == "self" and shell == "B"
+        skipped = False
+        if not keep:
+            if self.cuffed == -side:
+                self.cuffed, skipped = 0, True
+            else:
+                self.turn = -side
+        self._event(by=side, t="shoot", target=target, shell=shell, dmg=dmg, sawed=sawed, skipped=skipped)
+        self._after(side)
+
+    def _after(self, side):
+        dead = next((s for s in (1, -1) if self.hp[s] <= 0), 0)
+        if dead:
+            self.wins[-dead] += 1
+            self.last["round_won"] = -dead
+            if self.wins[-dead] >= 2:
+                self.winner = -dead
+            else:
+                self.turn = dead
+                self._new_round()
+                self.last["reload"] = self.loaded
+        elif not self.chamber:
+            self._load()
+            self.last["reload"] = self.loaded
+
+    def bot_act(self, side, level=2):
+        have, known = self.items[side], self.known[side]
+
+        def use(i):
+            self.act(side, {"t": "use", "item": i})
+
+        if level > 1:
+            if "cigs" in have and self.hp[side] < self.max:
+                return use("cigs")
+            if known is None and "glass" in have:
+                return use("glass")
+            if known == "L" and "saw" in have and not self.saw:
+                return use("saw")
+            if known == "L" and "cuffs" in have and not self.cuffed and len(self.chamber) > 1:
+                return use("cuffs")
+        p = self.chamber.count("L") / len(self.chamber)
+        if level > 1 and known is None and "beer" in have and 0.3 < p < 0.7:
+            return use("beer")
+        if level == 1 and have and random.random() < 0.3:
+            i = random.choice(have)
+            if not (i == "adren" or (i == "cuffs" and self.cuffed) or (i == "saw" and self.saw)):
+                return use(i)
+        shoot_enemy = known == "L" or (known is None and p >= 0.5)
+        self.act(side, {"t": "shoot", "target": "enemy" if shoot_enemy else "self"})
+
+    def outcome(self):
+        return (("1-0" if self.winner == 1 else "0-1"), "buck") if self.winner else None
+
+    def view(self, side):
+        return {"hp": {"me": self.hp[side], "opp": self.hp[-side]}, "max": self.max, "items": {"me": self.items[side], "opp": self.items[-side]},
+                "loaded": self.loaded, "left": len(self.chamber), "saw": self.saw, "round": self.round,
+                "cuffed": "me" if self.cuffed == side else "opp" if self.cuffed == -side else None,
+                "wins": {"me": self.wins[side], "opp": self.wins[-side]}, "last": self.last, "secret": self.secret[side]}
+
+    def dump(self):
+        return {k: (_k(v) if isinstance(v, dict) and 1 in v else v) for k, v in self.__dict__.items()}
+
+    @classmethod
+    def load(cls, d):
+        e = cls.__new__(cls)
+        e.__dict__.update({k: (_unk(v) if isinstance(v, dict) and "1" in v else v) for k, v in d.items()})
+        return e
+
+
+ENGINES = {"buck": BuckEngine, "domino": DominoEngine, "lone": LoneEngine, "dom101": Domino101, "sea": SeaEngine, "rou": RouletteEngine, "mines": MinesEngine}

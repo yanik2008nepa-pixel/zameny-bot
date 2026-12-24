@@ -5160,7 +5160,7 @@ def games_markup() -> InlineKeyboardMarkup:
                  [game("🌀 Шашхматы", "shashmaty"), game("🚢 Морской бой", "sea")],
                  [game("🔫 Рулетка", "rou"), game("💣 Сапёр", "mines")],
                  [game("🁫 Домино", "domino"), game("🁫 Домино 101", "dom101")],
-                 [game("🎲 Одинокая рулетка", "lone")]]
+                 [game("🎲 Одинокая рулетка", "lone"), game("💥 Дробовик", "buck")]]
     if pvz_url():
         rows.append([InlineKeyboardButton("🧟 Plants vs Zombies", web_app=WebAppInfo(url=pvz_url()))])
     rows.append([InlineKeyboardButton("✖️ Закрыть", callback_data="menu:x")])
