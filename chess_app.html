@@ -280,9 +280,9 @@
 <div id="ghost" class="pc" hidden></div>
 
 <script src="/chess/roulette.js?v=11"></script>
-<script src="/chess/bsassets.js?v=1"></script>
-<script src="/chess/bs.js?v=1"></script>
-<script src="/chess/games.js?v=7"></script>
+<script src="/chess/bsassets.js?v=4"></script>
+<script src="/chess/bs.js?v=5"></script>
+<script src="/chess/games.js?v=8"></script>
 <script>
 "use strict";
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -450,6 +450,7 @@ function resultText() {
   const you = G.you, w = G.result === "1-0" ? "w" : G.result === "0-1" ? "b" : null;
   const won = w && w === you;
   switch (G.reason) {
+    case "agreed": return "Ничья по соглашению 🤝";
     case "buck": return won ? "Матч ваш! 🎉" : "Матч проигран";
     case "match": return won ? "Матч ваш! 101 очко 🎉" : "Соперник первым набрал 101";
     case "domino": return won ? "Домино! Победа 🎉" : "Соперник выложил все кости";
@@ -530,6 +531,11 @@ function renderActions() {
     if (G.invite) { const inv = el("div", "", G.invite); inv.id = "invite"; inv.onclick = () => copyText(G.invite, "Ссылка скопирована"); a.appendChild(inv); }
     btn("Отменить приглашение", "ghost", resign);
   } else if (G.status === "active") {
+    if (G.mode !== "solo") {
+      const draw = async (accept) => { try { const r = await api("/api/chess/draw", { id: G.id, accept }); applyGame(r.game); if (G.mode === "bot" && r.game.status === "active") toast("Бот отказался от ничьей."); } catch (e) { toast(e.message); } };
+      if (G.draw === "offered") { btn("🤝 Согласиться на ничью", "", () => draw(true)); btn("Отказаться", "ghost", () => draw(false)); }
+      else btn(G.draw === "waiting" ? "⏳ Ждём ответ на ничью" : "🤝 Ничья", "ghost", () => { if (G.draw !== "waiting") draw(); });
+    }
     btn("🏳️ Сдаться", "ghost", () => ask("Сдаться в этой партии?", resign));
   } else {
     const r = (G.rematch || {}).state;
@@ -700,7 +706,13 @@ function show(which) {
 
 function applyGame(g) {
   if (G && g.id === G.id && g.version < G.version) return;
+  if (G && G.id === g.id && G.status === "active" && g.status === "over" && !g.late) {     // финал - после анимации
+    applyGame({ ...g, status: "active", result: null, rematch: null, draw: null, legal: {}, paths: [], thinking: true });
+    setTimeout(() => { if (G && G.id === g.id) applyGame({ ...g, late: true }); }, { buck: 5000, rou: 4800, lone: 4800 }[g.kind] || 1600);
+    return;
+  }
   const prev = G && G.id === g.id ? G : null;
+  if (prev && prev.draw === "waiting" && !g.draw && g.status === "active") toast("Ничья отклонена.");
   const oldPos = pos.slice();
   G = g; pos = parseFen(g.fen); pending = false;
   if (g.kind !== "chess") {

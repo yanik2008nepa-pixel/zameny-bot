@@ -585,8 +585,8 @@ class DominoEngine:
                 self.chain.append([x, y] if x == v else [y, x])
             self.turn = -side
         elif t == "draw":
-            if self._can(side) or not self.bone:
-                raise GameError("Брать из базара сейчас нельзя.")
+            if not self.bone:
+                raise GameError("Базар пуст.")
             hand.append(self.bone.pop())
         elif t == "pass":
             if self._can(side) or self.bone:

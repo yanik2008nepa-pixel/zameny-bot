@@ -425,6 +425,38 @@ class ChessService:
         return out
 
     def view(self, g: Game, uid: int) -> dict:
+        out = self._view(g, uid)
+        offer = getattr(g, "draw_by", None)
+        out["draw"] = None if g.status != "active" or offer is None else "waiting" if offer == uid else "offered"
+        return out
+
+    async def draw(self, user: dict, body: dict) -> dict:
+        """Ничья по соглашению: предложить (accept не передан), принять или отклонить."""
+        uid = user["id"]
+        g = self._member(body.get("id"), uid)
+        async with g.lock:
+            if g.status != "active" or g.mode == "solo":
+                return self.view(g, uid)
+            offer, accept, opp = getattr(g, "draw_by", None), body.get("accept"), None
+            if g.mode == "bot":
+                agreed = random.random() < 0.5
+            else:
+                agreed = offer not in (None, uid) and accept is not False
+                if offer is None and accept is None:
+                    opp = g.player(-g.side_of(uid))
+            if agreed:
+                g.draw_by = None
+                g.finish("1/2-1/2", "agreed")
+            elif opp:
+                g.draw_by = uid
+            elif accept is False:
+                g.draw_by = None
+            self._touch(g)
+        if opp:
+            await self._notify(g, opp["id"], f"🤝 {user['name']} предлагает ничью.", force=True)
+        return self.view(g, uid)
+
+    def _view(self, g: Game, uid: int) -> dict:
         if g.eng is not None:
             return self._view_extra(g, uid)
         b, you = g.board, g.side_of(uid)
@@ -810,7 +842,7 @@ class ChessService:
         """Бот в морском бою и рулетке: делает выстрел за выстрелом, пока ход у него (после каждого - обновление для игрока)."""
         try:
             for _ in range(80):
-                await asyncio.sleep(1.1 if g.kind == "sea" else 1.5)
+                await asyncio.sleep({"sea": 2.2, "buck": 4.6, "rou": 4.8, "lone": 4.8}.get(g.kind, 2.8))
                 async with g.lock:
                     if not g.is_bot_turn():
                         break
@@ -834,7 +866,7 @@ class ChessService:
         if g.eng is not None:
             return await self._bot_turn_extra(g)
         try:
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(1.3)
             m = None
             try:
                 chooser = {"checkers": dr.choose_move, "shashmaty": sh.choose_move}.get(g.kind, choose_move)
@@ -969,6 +1001,9 @@ def register(app, service: ChessService, html_path: str):
     async def h_mine(request):
         return web.json_response({"games": service.mine(user_of(request))})
 
+    async def h_draw(request):
+        return web.json_response({"game": await service.draw(user_of(request), await body_of(request))})
+
     async def h_act(request):
         return web.json_response({"game": await service.act(user_of(request), await body_of(request))})
 
@@ -996,6 +1031,7 @@ def register(app, service: ChessService, html_path: str):
     app.router.add_get("/api/chess/mine", h_mine)
     app.router.add_post("/api/chess/emote", h_emote)
     app.router.add_post("/api/chess/act", h_act)
+    app.router.add_post("/api/chess/draw", h_draw)
     async def h_js(request):
         return web.FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), "roulette.js"), headers={"Cache-Control": "no-cache"})
 

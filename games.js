@@ -174,9 +174,10 @@ function domino(e) {
   if (!my) chosen = -1;
   e.hand.forEach(([a, b], i) => {
     const d = bone(a, b, true), can = my && e.ends[i].length;
-    if (!can) d.classList.add("dim"); if (i === chosen) d.classList.add("sel");
+    if (i === chosen) d.classList.add("sel");
     d.onclick = () => {
-      if (!can) return;
+      if (!my) return;
+      if (!can) return toast("Эта кость не подходит.");
       if (e.ends[i].length === 1 || e.chain[0][0] === e.chain[e.chain.length - 1][1]) { chosen = -1; act({ t: "play", i, end: e.ends[i][e.ends[i].length - 1] }); }
       else { chosen = i; sync(); }
     };
@@ -184,7 +185,8 @@ function domino(e) {
   });
   const r = el("div", "row"); box.appendChild(r);
   if (my && chosen >= 0) ["l", "r"].forEach((end) => button(r, end === "l" ? "⬅ В начало" : "В конец ➡", "", () => { const i = chosen; chosen = -1; act({ t: "play", i, end }); }));
-  else if (my && !e.ends.some((x) => x.length)) button(r, e.bone ? "Взять из базара" : "Пропустить ход", "", () => act({ t: e.bone ? "draw" : "pass" }));
+  else if (my && e.bone) button(r, "Взять из базара", "", () => act({ t: "draw" }));
+  else if (my && !e.ends.some((x) => x.length)) button(r, "Пропустить ход", "", () => act({ t: "pass" }));
 }
 
 function close() { clearInterval(timer); if (box) box.remove(); box = null; document.body.classList.remove("xg"); }
