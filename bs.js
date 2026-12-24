@@ -20,7 +20,8 @@ const CSS = `body.bs #bwrap, body.bs .player { display:none }
 #bs .hp { font-size:15px; font-weight:700; text-shadow:0 0 6px #000; z-index:3 } #bs .hp.o { top:2%; left:0; right:0; text-align:center } #bs .hp.m { bottom:6%; left:0; right:0; text-align:center }
 #bs .msg { left:4%; right:4%; top:51%; text-align:center; font-weight:800; font-size:16px; text-shadow:0 0 8px #000,0 0 3px #000; pointer-events:none; z-index:6 }
 #bs .info { bottom:1%; left:0; right:0; text-align:center; font-size:12px; opacity:.8 }
-#bs .room { left:0; top:0; width:100%; height:44%; object-fit:cover; object-position:50% 40%; transition:filter .3s; -webkit-mask-image:linear-gradient(#000 85%,transparent) } #bs .room.on { filter:brightness(1.3) } #bs .room.hurt { animation:hurt .5s }
+#bs .room { left:0; top:0; width:100%; height:44%; object-fit:cover; object-position:50% 40%; transition:filter .3s; -webkit-mask-image:linear-gradient(#000 85%,transparent) } #bs .room.on { filter:brightness(1.3) } #bs .tint { opacity:0; pointer-events:none; -webkit-mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 60%,transparent); mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 60%,transparent); filter:sepia(1) saturate(6) hue-rotate(-45deg) brightness(.9) }
+#bs .tint.hurt { animation:red2 1s } @keyframes red2 { 15%,55% { opacity:.85 } }
 #bs .foe { display:none } #bs .table { left:0; right:0; top:40%; bottom:0; border:0; clip-path:polygon(11% 0,89% 0,100% 100%,0 100%); background:#4a2c17 }
 #bs .felt { left:0; right:0; top:40.8%; bottom:0; clip-path:polygon(12.5% 0,87.5% 0,97.5% 100%,2.5% 100%); background-size:cover; box-shadow:inset 0 0 60px #000 }
 #bs .row { overflow:visible } #bs .row img { min-width:0; flex:0 1 auto } #bs .row.o { top:43%; left:14%; right:14% } #bs .row.m { left:6%; right:6%; bottom:19% }
@@ -49,7 +50,7 @@ async function act(a) {
 function build() {
   if (!$("bs-css")) { const s = el("style"); s.id = "bs-css"; s.textContent = CSS; document.head.appendChild(s); }
   box = el("div"); box.id = "bs";
-  box.innerHTML = `<img class="room" src="${BSA.room}"><div class="foe"><div class="b"></div><div class="h"></div></div><div class="table"></div><div class="felt" style="background-image:url(${BSA.felt})"></div><div class="lamp"></div><div class="row o"></div>
+  box.innerHTML = `<img class="room" src="${BSA.room}"><img class="room tint" src="${BSA.room}"><div class="foe"><div class="b"></div><div class="h"></div></div><div class="table"></div><div class="felt" style="background-image:url(${BSA.felt})"></div><div class="lamp"></div><div class="row o"></div>
 <div class="gun"><img src="${BSA.gun}"><div class="flash"></div></div><div class="row m"></div><div class="hp o"></div><div class="hp m"></div><div class="info"></div><div class="eff"></div><div class="msg"></div>
 <div class="aim"><button data-t="enemy">🎯 В соперника</button><button data-t="self">💀 В себя</button></div><div class="red"></div><div class="dark"></div>`;
   $("bwrap").before(box);
@@ -100,13 +101,13 @@ function event(x, mine) {
     q(".msg").textContent = `${who}: ${x.stolen ? "адреналин → " : ""}${NAMES[k]}` + (k === "beer" ? ` · выброшен ${shellName}` : "") + (x.heal ? ` · ${x.heal > 0 ? "+2" : "−1"} HP` : "") + (k === "inverter" ? " · патрон перевёрнут" : "");
     if (k === "beer") later(() => rack(x.shell), 600);
     if (k === "cuffs" || k === "saw") later(() => play("click", 1.5), 600);
-    if (x.heal < 0) later(() => anim(mine ? ".red" : ".room", mine ? "go" : "hurt"), 1100);
+    if (x.heal < 0) later(() => anim(mine ? ".red" : ".tint", mine ? "go" : "hurt"), 1100);
   } else {
     const atMe = mine === (x.target === "self"), gun = q(".gun");
     gun.classList.add(atMe ? "self" : "enemy"); gun.classList.toggle("sawed", !!x.sawed);
     q(".msg").textContent = who + (x.target === "self" ? " — в себя…" : mine ? " — в соперника…" : " — в вас…");
     later(() => {
-      if (x.dmg) { play("shot"); anim(".gun", "bang"); anim(".gun", "kick"); if (atMe) anim(".red", "go"); else anim(".room", "hurt"); haptic("err"); }
+      if (x.dmg) { play("shot"); anim(".gun", "bang"); anim(".gun", "kick"); if (atMe) anim(".red", "go"); else anim(".tint", "hurt"); haptic("err"); }
       else play("click", 1.5);
       q(".msg").textContent = (x.dmg ? `💥 Боевой! −${x.dmg}` : "Щёлк… холостой") + (x.skipped ? (mine ? " · соперник в наручниках" : " · вы в наручниках") : "");
     }, 900);
