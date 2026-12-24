@@ -810,7 +810,7 @@ class ChessService:
         """Бот в морском бою и рулетке: делает выстрел за выстрелом, пока ход у него (после каждого - обновление для игрока)."""
         try:
             for _ in range(80):
-                await asyncio.sleep(1.1 if g.kind == "sea" else 1.5)
+                await asyncio.sleep({"sea": 1.1, "buck": 2.8}.get(g.kind, 1.5))
                 async with g.lock:
                     if not g.is_bot_turn():
                         break
