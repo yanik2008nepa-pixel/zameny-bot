@@ -2,7 +2,7 @@
 (() => {
 const NAMES = { glass: "Лупа", beer: "Пиво", cigs: "Сигареты", cuffs: "Наручники", saw: "Пила", phone: "Телефон", inverter: "Инвертор", adren: "Адреналин", pills: "Таблетки" };
 const CSS = `body.bs #bwrap, body.bs .player { display:none }
-#bs { position:relative; width:var(--bs); height:calc(100vh - 100px); max-height:760px; min-height:480px; margin:0 auto; overflow:hidden; border-radius:14px; color:#eee; user-select:none; background:radial-gradient(ellipse at 50% 18%,#3b3022,#0b0908 60%,#000) }
+#bs { position:relative; width:var(--bs); height:calc(100vh - 185px); max-height:760px; min-height:480px; margin:0 auto; overflow:hidden; border-radius:14px; color:#eee; user-select:none; background:radial-gradient(ellipse at 50% 18%,#3b3022,#0b0908 60%,#000) }
 #bs div,#bs img { position:absolute } #bs .lamp { inset:0; background:radial-gradient(ellipse at 50% 30%,#ffd98a44,transparent 55%); animation:flick 4s infinite; pointer-events:none }
 @keyframes flick { 0%,100%,48%,52% { opacity:1 } 50% { opacity:.45 } 73% { opacity:.8 } }
 #bs .foe { left:50%; top:9%; width:34%; height:30%; translate:-50% 0; transition:.3s; filter:brightness(.6) } #bs .foe.on { filter:brightness(1.15) }
@@ -33,10 +33,42 @@ const CSS = `body.bs #bwrap, body.bs .player { display:none }
 #bs .shell { left:48%; top:58%; width:44px; height:18px; border-radius:4px; z-index:4; transition:all .7s cubic-bezier(.4,0,.6,1.6); box-shadow:0 4px 6px #000a } #bs .shell::after { content:""; position:absolute; left:0; width:11px; height:100%; background:linear-gradient(#f4d27a,#8a6520); border-radius:4px 0 0 4px }
 #bs .shell.live { background:linear-gradient(#fff,#bbb) } #bs .shell.blank { background:linear-gradient(#555,#111) } #bs .shell.down { left:70%; top:70%; rotate:220deg }
 #bs .note { left:6%; right:6%; top:33%; text-align:center; font-weight:800; font-size:18px; background:#000d; border:1px solid #c99a4a; border-radius:12px; padding:10px; opacity:0; pointer-events:none; z-index:8 } #bs .note.on { opacity:1 }
+body.bs #actions { display:flex; gap:8px } body.bs #actions .btn { flex:1 }
+#bs .table { left:-18%; right:-18%; clip-path:polygon(22.8% 0,77.2% 0,100% 100%,0 100%); background:linear-gradient(90deg,#2a160a,#6b4426 25%,#7a5030 50%,#6b4426 75%,#2a160a) }
+#bs .felt { left:-18%; right:-18%; top:40.9%; clip-path:polygon(23.6% 0,76.4% 0,97.6% 100%,2.4% 100%); box-shadow:none }
+#bs .felt::after { content:""; position:absolute; inset:0; background:radial-gradient(ellipse at 50% 30%,#3f5a33aa,#22331ecc 45%,#0b110af2 90%) }
+#bs .row.m { left:4%; right:4%; bottom:8.5% } #bs .hp.m { bottom:4% } #bs .info { bottom:1% } #bs .eff { top:69%; bottom:auto; left:35%; right:3%; max-height:10%; overflow:hidden; font-size:11px }
+#bs .clock { left:4%; top:69%; width:27%; padding:4px 0 5px; text-align:center; border-radius:8px; background:linear-gradient(#3a3a3a,#111); border:2px solid #555; box-shadow:0 6px 8px #000a; transform:perspective(200px) rotateX(18deg); z-index:3 }
+#bs .clock small { display:block; font-size:10px; letter-spacing:2px; color:#bbb } #bs .clock b { display:block; margin:2px 7px 0; border-radius:4px; background:#160303; color:#ff3b30; font:700 26px/1.25 monospace; text-shadow:0 0 8px #ff3b30 }
+#bs .card p i { display:block; flex:none; width:44px; height:18px; border-radius:4px; border-left:11px solid #c9a23f; background:linear-gradient(#fff,#bbb) } #bs .card p i.k { background:linear-gradient(#555,#111) }
+#bs .row.o { justify-content:space-evenly; gap:0; top:42% } #bs .row.o img { width:10%; height:44px }
+#bs .row.m { justify-content:space-evenly; gap:0; left:3%; right:3%; bottom:8.5% } #bs .row.m img { width:10.8%; height:64px }
+#bs .gun { top:61% } #bs .msg { top:49.6%; font-size:13px; line-height:1.3 } #bs .eff { top:66.5%; max-height:8.5% } #bs .clock { top:66% }
+#bs .hp.m { bottom:3.5% } #bs .info { bottom:.6% }
+#bs-msg { width:var(--bs); margin:6px auto; min-height:36px; text-align:center; font-weight:700; font-size:14px; line-height:1.3 }
+#bs .clock { left:4%; top:65%; width:28%; padding:3px; border-radius:9px; background:#857d7d; border:0; transform:perspective(200px) rotateX(14deg) }
+#bs .clock::after { content:""; position:absolute; left:30%; width:40%; top:100%; height:6px; background:#565252; border-radius:0 0 3px 3px }
+#bs .clock small { background:#0c0c0c; border-radius:6px 6px 0 0; padding-top:3px; color:#9ccf7c; letter-spacing:1px } #bs .clock b { margin:0; border-radius:0 0 6px 6px; background:#0c0c0c; padding:2px 0 5px; text-shadow:none; line-height:0 }
+#bs .clock b svg { width:17px; height:28px; margin:0 3px; transform:skewX(-6deg) }
+#bs .load { inset:0; display:flex; align-items:center; justify-content:center; text-align:center; white-space:pre-line; padding:20px; box-sizing:border-box; background:#000b; font-size:24px; font-weight:800; line-height:1.5; opacity:0; pointer-events:none; transition:opacity .4s; z-index:10 } #bs .load.on { opacity:1 }
+#bs .hp, #bs .info { display:none } #bs .row.m { bottom:3% } #bs-eff { width:var(--bs); margin:0 auto 6px; text-align:center; font-size:12px; line-height:1.4; background:#000c; color:#fff; border-radius:10px; padding:6px 8px; box-sizing:border-box } #bs-eff:empty { display:none }
+#bs .clock { left:4%; top:68.5%; width:31%; padding:3px 0 2px; border-radius:9px; background:radial-gradient(#22231c,#0b0b09); border:3px solid #4d4a40; box-shadow:0 6px 8px #000a, inset 0 0 8px #000; transform:none; line-height:1 }
+#bs .clock::after { left:20%; width:60%; top:calc(100% + 3px); height:4px }
+#bs .clock small { background:none; padding:0; font-size:8px; letter-spacing:1px; color:#b7c99a } #bs .clock b { background:none; padding:1px 0; font-size:0; line-height:0 } #bs .clock b svg { width:13px; height:22px; margin:0 2px }
+#bs .clock span { display:block; font-size:11px; height:13px; letter-spacing:1px; text-shadow:0 0 5px #fc3 }
+#bs .clock { left:3.5%; top:68%; width:31%; height:auto; aspect-ratio:235/164; padding:0; border:0; border-radius:0; background:center/100% 100% no-repeat; box-shadow:none; filter:drop-shadow(0 7px 5px #000b) }
+#bs .clock::after { display:none } #bs .clock>* { position:absolute; left:0; right:0; margin:0; text-align:center; line-height:1 }
+#bs .clock .lo { top:12%; height:auto; font-size:calc(var(--bs)*.029) } #bs .clock small { top:28%; font-size:calc(var(--bs)*.023); color:#a9bd8c } #bs .clock b { top:39% } #bs .clock .lm { top:68%; height:auto; font-size:calc(var(--bs)*.029) }
+#bs .clock b svg { width:calc(var(--bs)*.035); height:calc(var(--bs)*.056); margin:0 1px; filter:drop-shadow(0 0 4px #7dff7a99) }
 #bs .aim { left:6%; right:6%; top:73%; display:none; gap:8px; z-index:7 } #bs .aim.on { display:flex } #bs .aim button { flex:1; font:inherit; font-weight:700; padding:13px 4px; border-radius:12px; border:1px solid #c99a4a; background:#1c130dee; color:#f6e3c0 }`;
 const DESC = { glass: "показала патрон в стволе", beer: "выбрасывает патрон из ствола", cigs: "+1 заряд жизни", cuffs: "соперник пропускает следующий ход", saw: "следующий выстрел наносит двойной урон", phone: "подсказал один из следующих патронов", inverter: "боевой и холостой меняются местами", adren: "крадёт предмет соперника", pills: "риск: +2 или −1 жизнь" };
 let eff = [], box, gid, seen, secretN, until = 0, timers = [], steal = false, busy = false, ac, buf = {};
-const q = (s) => box.querySelector(s);
+const q = (s) => (s === ".msg" ? $("bs-msg") : s === ".eff" ? $("bs-eff") : box.querySelector(s));
+// цифры как на электронных часах: семь сегментов a-g
+const SEG = ["abcdef", "bc", "abged", "abgcd", "fgbc", "afgcd", "afgedc", "abc", "abcdefg", "abcdfg"];
+const RECT = { a: "3,0,10,3", b: "13,2,3,11", c: "13,15,3,11", d: "3,25,10,3", e: "0,15,3,11", f: "0,2,3,11", g: "3,12.5,10,3" };
+const digit = (n) => `<svg viewBox="0 0 16 28">${Object.entries(RECT).map(([k, r]) => { const [x, y, w, h] = r.split(","); return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="${SEG[n].includes(k) ? "#8dff86" : "#14241555"}"/>`; }).join("")}</svg>`;
+function loading(text) { const o = q(".load"); o.textContent = text; o.classList.add("on"); later(() => o.classList.remove("on"), 3200); }
 const later = (fn, ms) => timers.push(setTimeout(() => { if (box) fn(); }, ms));
 function audio() {
   try {
@@ -57,9 +89,10 @@ function build() {
   if (!$("bs-css")) { const s = el("style"); s.id = "bs-css"; s.textContent = CSS; document.head.appendChild(s); }
   box = el("div"); box.id = "bs";
   box.innerHTML = `<img class="room" src="${BSA.room}"><img class="room tint" src="${BSA.room}"><div class="foe"><div class="b"></div><div class="h"></div></div><div class="table"></div><div class="felt" style="background-image:url(${BSA.felt})"></div><div class="lamp"></div><div class="row o"></div>
-<div class="gun"><img src="${BSA.gun}"><div class="flash"></div></div><div class="row m"></div><div class="hp o"></div><div class="hp m"></div><div class="info"></div><div class="eff"></div><div class="msg"></div>
-<div class="aim"><button data-t="enemy">🎯 В соперника</button><button data-t="self">💀 В себя</button></div><div class="note"></div><div class="card"></div><div class="red"></div><div class="dark"></div>`;
+<div class="gun"><img src="${BSA.gun}"><div class="flash"></div></div><div class="row m"></div><div class="hp o"></div><div class="hp m"></div><div class="info"></div><div class="clock" style="background-image:url(${BSA.clock})"><span class="lo"></span><small>ПАТРОНОВ</small><b></b><span class="lm"></span></div><div class="msg"></div>
+<div class="aim"><button data-t="enemy">🎯 В соперника</button><button data-t="self">💀 В себя</button></div><div class="note"></div><div class="card"></div><div class="red"></div><div class="dark"></div><div class="load"></div>`;
   $("bwrap").before(box);
+  const m = el("div"); m.id = "bs-msg"; box.after(m); const f = el("div"); f.id = "bs-eff"; m.after(f);
   box.addEventListener("pointerdown", audio);
   q(".gun").onclick = () => { if (G.turn === G.you && G.status === "active" && Date.now() >= until) q(".aim").classList.toggle("on"); };
   box.querySelectorAll("[data-t]").forEach((b) => { b.onclick = () => act({ t: "shoot", target: b.dataset.t }); });
@@ -84,7 +117,7 @@ function items(e) {
   });
 }
 function help() {
-  const c = q(".card"); c.innerHTML = Object.keys(NAMES).map((k) => `<p><img src="${BSA[k]}"><span><b>${NAMES[k]}</b> — ${DESC[k]}</span></p>`).join("");
+  const c = q(".card"); c.innerHTML = "<p><span><b>⚡ Молнии</b>: вверху здоровье соперника, внизу ваше</span></p>" + Object.keys(NAMES).map((k) => `<p><img src="${BSA[k]}"><span><b>${NAMES[k]}</b> — ${DESC[k]}</span></p>`).join("") + `<p><i></i><span><b>Боевой патрон</b> — белый: наносит урон</span></p><p><i class="k"></i><span><b>Холостой патрон</b> — чёрный: урона нет</span></p>`;
   const x = el("button", "", "Закрыть"); x.onclick = () => c.classList.remove("on"); c.appendChild(x); c.classList.add("on");
 }
 function shellDrop(shell) {
@@ -111,7 +144,7 @@ function rack(shell) {
 }
 let queue = 0;
 function enqueue(x, mine) {
-  const wait = Math.max(0, queue - Date.now()), len = x.t === "use" ? (x.item === "pills" || x.stolen === "pills" ? 3200 : 2200) : 4000;
+  const wait = Math.max(0, queue - Date.now()), len = (x.t === "use" ? (x.item === "pills" || x.stolen === "pills" ? 3200 : 2200) : 4000) + (x.reload || x.round_won ? 2600 : 0);
   queue = Date.now() + wait + len; until = queue;
   later(() => event(x, mine), wait);
 }
@@ -139,8 +172,7 @@ function event(x, mine) {
     later(() => { gun.classList.remove("self", "enemy", "kick", "bang", "sawed"); rack(x.shell); }, 2000);
   }
   if (x.round_won || x.reload) later(() => {
-    anim(".dark", "go");
-    q(".msg").textContent = (x.round_won ? (x.round_won === (G.you === "w" ? 1 : -1) ? "Раунд ваш! " : "Раунд за соперником. ") : "") + (x.reload ? `Заряжаю: боевых ${x.reload.live}, холостых ${x.reload.blank}` : "");
+    loading((x.round_won ? (x.round_won === (G.you === "w" ? 1 : -1) ? "Раунд ваш! " : "Раунд за соперником. ") : "") + (x.reload ? `Заряжаю: боевых ${x.reload.live}, холостых ${x.reload.blank}` : ""));
   }, 2100);
 }
 function sync() {
@@ -152,10 +184,13 @@ function sync() {
   const e = G.eng; if (!e || G.status === "waiting") return;
   const mine = G.you === "w" ? 1 : -1, x = e.last, n = x ? x.n : 0;
   if (seen !== null && n > seen) enqueue(x, x.by === mine);
-  else if (seen === null) q(".msg").textContent = `Заряжено: боевых ${e.loaded.live}, холостых ${e.loaded.blank}. Нажмите на дробовик.`;
+  else if (seen === null) { loading(`Заряжаю дробовик\nбоевых: ${e.loaded.live}\nхолостых: ${e.loaded.blank}`); q(".msg").textContent = `Раунд ${e.round}, счёт ${e.wins.me}:${e.wins.opp}. Нажмите на дробовик, чтобы выстрелить.`; }
   seen = n;
   if (e.secret && e.secret.n !== secretN) { if (secretN !== null) later(() => { note(e.secret.text); if (e.secret.text.startsWith("Патрон в стволе")) { pic(e.secret.text.includes("боевой") ? "gunlive" : "gunblank"); later(() => pic("gun"), 4500); } }, 1400); secretN = e.secret.n; } else if (secretN === null) secretN = 0;
   items(e);
+  const bolts = (v, cuff) => "⚡".repeat(Math.max(0, v)) + "▫".repeat(Math.max(0, e.max - Math.max(0, v))) + (cuff ? "⛓" : "");
+  q(".clock .lo").textContent = bolts(e.hp.opp, e.cuffed === "opp"); q(".clock .lm").textContent = bolts(e.hp.me, e.cuffed === "me");
+  q(".clock b").innerHTML = [...String(e.left).padStart(2, "0")].map((d) => digit(+d)).join("");
   const hp = (v) => "⚡".repeat(Math.max(0, v)) + "▫".repeat(e.max - Math.max(0, v));
   q(".hp.o").textContent = `${(G.you === "w" ? G.black : G.white) || "…"}  ${hp(e.hp.opp)}${e.cuffed === "opp" ? "  ⛓" : ""}`;
   q(".hp.m").textContent = `Вы ${hp(e.hp.me)}${e.cuffed === "me" ? "  ⛓" : ""}`;
@@ -163,6 +198,6 @@ function sync() {
   q(".foe").classList.toggle("on", G.status === "active" && G.turn !== G.you);
   if (!q(".gun").classList.contains("enemy") && !q(".gun").classList.contains("self")) q(".gun").classList.toggle("sawed", e.saw);
 }
-function close() { timers.forEach(clearTimeout); timers = []; if ($("bs-help")) $("bs-help").remove(); if (box) box.remove(); box = null; gid = null; document.body.classList.remove("bs"); }
+function close() { timers.forEach(clearTimeout); timers = []; if ($("bs-help")) $("bs-help").remove(); if ($("bs-msg")) { $("bs-msg").remove(); $("bs-eff").remove(); } if (box) box.remove(); box = null; gid = null; document.body.classList.remove("bs"); }
 window.BS = { sync, close };
 })();
