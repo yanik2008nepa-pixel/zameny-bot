@@ -783,9 +783,10 @@ class BuckEngine:
         random.shuffle(self.chamber)
         self.loaded = {"live": live, "blank": total - live}
         self.known = {1: None, -1: None}
-        add = random.randint(1, 3) if self.round == 1 else random.randint(2, 4)
+        add = random.choice((2, 2, 3))
         for s in (1, -1):
-            self.items[s] = (self.items[s] + [random.choice(ITEMS) for _ in range(add)])[:8]
+            free = [i for i in ITEMS if i not in self.items[s]]          # без повторов, всего не больше четырёх
+            self.items[s] = self.items[s] + random.sample(free, max(0, min(add, 4 - len(self.items[s]))))
 
     def _tell(self, side, text):
         self.secret[side] = {"n": self.n, "text": text}

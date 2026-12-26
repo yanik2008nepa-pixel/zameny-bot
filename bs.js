@@ -2,7 +2,7 @@
 (() => {
 const NAMES = { glass: "Лупа", beer: "Пиво", cigs: "Сигареты", cuffs: "Наручники", saw: "Пила", phone: "Телефон", inverter: "Инвертор", adren: "Адреналин", pills: "Таблетки" };
 const CSS = `body.bs #bwrap, body.bs .player { display:none }
-#bs { position:relative; width:var(--bs); height:calc(100vh - 185px); max-height:760px; min-height:480px; margin:0 auto; overflow:hidden; border-radius:14px; color:#eee; user-select:none; background:radial-gradient(ellipse at 50% 18%,#3b3022,#0b0908 60%,#000) }
+#bs { position:relative; width:var(--bs); height:calc(var(--tg-viewport-stable-height,100vh) - 180px); max-height:760px; min-height:430px; margin:0 auto; overflow:hidden; border-radius:14px; color:#eee; user-select:none; background:radial-gradient(ellipse at 50% 18%,#3b3022,#0b0908 60%,#000) }
 #bs div,#bs img { position:absolute } #bs .lamp { inset:0; background:radial-gradient(ellipse at 50% 30%,#ffd98a44,transparent 55%); animation:flick 4s infinite; pointer-events:none }
 @keyframes flick { 0%,100%,48%,52% { opacity:1 } 50% { opacity:.45 } 73% { opacity:.8 } }
 #bs .foe { left:50%; top:9%; width:34%; height:30%; translate:-50% 0; transition:.3s; filter:brightness(.6) } #bs .foe.on { filter:brightness(1.15) }
@@ -60,8 +60,21 @@ body.bs #actions { display:flex; gap:8px } body.bs #actions .btn { flex:1 }
 #bs .clock::after { display:none } #bs .clock>* { position:absolute; left:0; right:0; margin:0; text-align:center; line-height:1 }
 #bs .clock .lo { top:12%; height:auto; font-size:calc(var(--bs)*.029) } #bs .clock small { top:28%; font-size:calc(var(--bs)*.023); color:#a9bd8c } #bs .clock b { top:39% } #bs .clock .lm { top:68%; height:auto; font-size:calc(var(--bs)*.029) }
 #bs .clock b svg { width:calc(var(--bs)*.035); height:calc(var(--bs)*.056); margin:0 1px; filter:drop-shadow(0 0 4px #7dff7a99) }
+body.bs #actions { position:fixed; left:10px; right:10px; bottom:calc(env(safe-area-inset-bottom,0px) + 4px); margin:0; z-index:20 } body.bs #actions .btn { padding:8px 4px; font-size:13px; margin:0 !important }
+#bs-msg { min-height:18px; margin:3px auto; font-size:12px } #bs-eff { max-height:44px; overflow:auto; font-size:11px; line-height:1.3; padding:3px 8px }
+#bs .stage { overflow:hidden; -webkit-mask-image:linear-gradient(#000 88%,transparent) } #bs .stage .room { left:0; top:0; width:100%; height:100%; -webkit-mask-image:none }
+#bs .stage .fig { pointer-events:none; -webkit-mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 62%,transparent); mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 62%,transparent) }
+#bs .body { inset:0; transform-origin:50% 95%; animation:breath 3.8s ease-in-out infinite; transition:scale .6s; pointer-events:none } #bs .body.turn { scale:1.04 } #bs .body.lean { scale:1.11 } @keyframes breath { 50% { transform:translateY(-3px) scale(1.014) } }
+#bs .lid { top:56.3%; width:3.6%; height:2.6%; border-radius:50%; background:#0b0806; transform:scaleY(0); animation:blink 5s infinite } @keyframes blink { 0%,93%,100% { transform:scaleY(0) } 96% { transform:scaleY(1.3) } }
+#bs .cuff { right:24%; width:15%; z-index:2; filter:drop-shadow(0 6px 4px #000b); transition:.6s cubic-bezier(.3,1.4,.5,1); opacity:0; scale:2 } #bs .cuff.on { opacity:1; scale:1 } #bs .cuff.opp { top:50% } #bs .cuff.me { top:70% }
+#bs .piece { z-index:2; right:6%; top:69%; width:13%; aspect-ratio:137/184; background:right center/auto 100% no-repeat; rotate:14deg; opacity:0; translate:0 -60px; transition:.6s cubic-bezier(.4,0,.6,1.7); filter:brightness(1.3) drop-shadow(0 6px 4px #000b) } #bs .piece.on { opacity:1; translate:0 0 }
+#bs .smoke { left:100%; top:18%; width:60px; height:60px; translate:-30% -50%; border-radius:50%; background:radial-gradient(#ccc9,transparent 70%); opacity:0; pointer-events:none } #bs .sawed .smoke { left:83% } #bs .bang .smoke { animation:smoke 1.3s ease-out } @keyframes smoke { 15% { opacity:.9 } 100% { opacity:0; scale:2.8; translate:-10% -120% } }
+#bs.shake { animation:shake2 .45s } @keyframes shake2 { 20%,60% { translate:-7px 3px } 40%,80% { translate:7px -3px } }
+#bs .row img.new { animation:deal .55s both cubic-bezier(.3,1.4,.5,1) } @keyframes deal { from { transform:translateY(-90px) scale(1.7) rotate(25deg); opacity:0 } }
+#bs .clock .lo, #bs .clock .lm { display:flex; justify-content:center; gap:3px; white-space:nowrap } #bs .clock .lo svg, #bs .clock .lm svg { width:calc(var(--bs)*.024); height:calc(var(--bs)*.035); flex:none }
 #bs .aim { left:6%; right:6%; top:73%; display:none; gap:8px; z-index:7 } #bs .aim.on { display:flex } #bs .aim button { flex:1; font:inherit; font-weight:700; padding:13px 4px; border-radius:12px; border:1px solid #c99a4a; background:#1c130dee; color:#f6e3c0 }`;
 const DESC = { glass: "показала патрон в стволе", beer: "выбрасывает патрон из ствола", cigs: "+1 заряд жизни", cuffs: "соперник пропускает следующий ход", saw: "следующий выстрел наносит двойной урон", phone: "подсказал один из следующих патронов", inverter: "боевой и холостой меняются местами", adren: "крадёт предмет соперника", pills: "риск: +2 или −1 жизнь" };
+let had = { true: [], false: [] };
 let eff = [], box, gid, seen, secretN, until = 0, timers = [], steal = false, busy = false, ac, buf = {};
 const q = (s) => (s === ".msg" ? $("bs-msg") : s === ".eff" ? $("bs-eff") : box.querySelector(s));
 // цифры как на электронных часах: семь сегментов a-g
@@ -88,10 +101,11 @@ async function act(a) {
 function build() {
   if (!$("bs-css")) { const s = el("style"); s.id = "bs-css"; s.textContent = CSS; document.head.appendChild(s); }
   box = el("div"); box.id = "bs";
-  box.innerHTML = `<img class="room" src="${BSA.room}"><img class="room tint" src="${BSA.room}"><div class="foe"><div class="b"></div><div class="h"></div></div><div class="table"></div><div class="felt" style="background-image:url(${BSA.felt})"></div><div class="lamp"></div><div class="row o"></div>
-<div class="gun"><img src="${BSA.gun}"><div class="flash"></div></div><div class="row m"></div><div class="hp o"></div><div class="hp m"></div><div class="info"></div><div class="clock" style="background-image:url(${BSA.clock})"><span class="lo"></span><small>ПАТРОНОВ</small><b></b><span class="lm"></span></div><div class="msg"></div>
+  box.innerHTML = `<div class="stage"><img class="room" src="${BSA.room}"><div class="body"><img class="room fig" src="${BSA.room}"><img class="room tint" src="${BSA.room}"><div class="lid" style="left:44.9%"></div><div class="lid" style="left:51.1%"></div></div></div><img class="cuff" src="${BSA.cuffs}"><div class="piece" style="background-image:url(${BSA.gun})"></div><div class="foe"><div class="b"></div><div class="h"></div></div><div class="table"></div><div class="felt" style="background-image:url(${BSA.felt})"></div><div class="lamp"></div><div class="row o"></div>
+<div class="gun"><img src="${BSA.gun}"><div class="flash"></div><div class="smoke"></div></div><div class="row m"></div><div class="hp o"></div><div class="hp m"></div><div class="info"></div><div class="clock" style="background-image:url(${BSA.clock})"><span class="lo"></span><small>ПАТРОНОВ</small><b></b><span class="lm"></span></div><div class="msg"></div>
 <div class="aim"><button data-t="enemy">🎯 В соперника</button><button data-t="self">💀 В себя</button></div><div class="note"></div><div class="card"></div><div class="red"></div><div class="dark"></div><div class="load"></div>`;
   $("bwrap").before(box);
+  new ResizeObserver(fit).observe(box);      // размер известен только когда экран показан
   const m = el("div"); m.id = "bs-msg"; box.after(m); const f = el("div"); f.id = "bs-eff"; m.after(f);
   box.addEventListener("pointerdown", audio);
   q(".gun").onclick = () => { if (G.turn === G.you && G.status === "active" && Date.now() >= until) q(".aim").classList.toggle("on"); };
@@ -107,6 +121,7 @@ function items(e) {
     const row = q(sel); row.textContent = ""; row.classList.toggle("steal", !mine && steal);
     list.forEach((k) => {
       const i = el("img"); i.src = BSA[k]; i.alt = NAMES[k];
+      if (!had[mine].includes(k)) { i.className = "new"; i.style.animationDelay = list.indexOf(k) * .18 + "s"; }
       const my = G.status === "active" && G.turn === G.you;
       i.onclick = () => {
         if (!mine) { if (steal && k !== "adren") card(k, () => { steal = false; act({ t: "use", item: "adren", steal: k }); }, "Украсть и использовать"); else card(k); return; }
@@ -114,6 +129,7 @@ function items(e) {
       };
       row.appendChild(i);
     });
+    had[mine] = list.slice();
   });
 }
 function help() {
@@ -155,6 +171,7 @@ function event(x, mine) {
   q(".eff").innerHTML = eff.join("<br>");
   if (x.t === "use") {
     const k = x.stolen || x.item;
+    if (!mine) { q(".body").classList.add("lean"); later(() => q(".body").classList.remove("lean"), 1500); }
     if (x.stolen) { fly("adren", mine); later(() => fly(k, mine, mine ? "41%" : "86%"), 500); } else fly(k, mine);
     q(".msg").textContent = `${who}: ${x.stolen ? "адреналин → " : ""}${NAMES[k]}` + (k === "beer" ? ` · выброшен ${shellName}` : "") + (x.heal ? ` · ${x.heal > 0 ? "+2" : "−1"} HP` : "") + (k === "inverter" ? " · патрон перевёрнут" : "");
     if (k === "beer") later(() => rack(x.shell), 600);
@@ -162,25 +179,31 @@ function event(x, mine) {
     if (x.heal < 0) later(() => anim(mine ? ".red" : ".tint", mine ? "go" : "hurt"), 1100);
   } else {
     const atMe = mine === (x.target === "self"), gun = q(".gun");
-    gun.classList.add(atMe ? "self" : "enemy"); gun.classList.toggle("sawed", !!x.sawed);
+    gun.classList.add(atMe ? "self" : "enemy"); gun.classList.toggle("sawed", !!x.sawed); if (!mine) anim(".body", "lean");
     q(".msg").textContent = who + (x.target === "self" ? " — в себя…" : mine ? " — в соперника…" : " — в вас…");
     later(() => {
-      if (x.dmg) { play("shot"); anim(".gun", "bang"); anim(".gun", "kick"); if (atMe) anim(".red", "go"); else anim(".tint", "hurt"); haptic("err"); }
+      if (x.dmg) { play("shot"); box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake"); anim(".gun", "bang"); anim(".gun", "kick"); if (atMe) anim(".red", "go"); else anim(".tint", "hurt"); haptic("err"); }
       else play("click", 1.5);
       q(".msg").textContent = (x.dmg ? `💥 Боевой! −${x.dmg}` : "Щёлк… холостой") + (x.skipped ? (mine ? " · соперник в наручниках" : " · вы в наручниках") : "");
     }, 900);
-    later(() => { gun.classList.remove("self", "enemy", "kick", "bang", "sawed"); rack(x.shell); }, 2000);
+    later(() => { gun.classList.remove("self", "enemy", "kick", "bang", "sawed"); q(".body").classList.remove("lean"); rack(x.shell); }, 2000);
   }
   if (x.round_won || x.reload) later(() => {
     loading((x.round_won ? (x.round_won === (G.you === "w" ? 1 : -1) ? "Раунд ваш! " : "Раунд за соперником. ") : "") + (x.reload ? `Заряжаю: боевых ${x.reload.live}, холостых ${x.reload.blank}` : ""));
   }, 2100);
+}
+// сцена повторяет кадрирование картинки, чтобы глаза и фигура совпадали на любом экране
+function fit() {
+  if (!box || !box.clientWidth) return;
+  const k = Math.max(box.clientWidth / 672, box.clientHeight * .44 / 556), st = q(".stage").style;
+  st.width = 672 * k + "px"; st.height = 556 * k + "px"; st.left = (box.clientWidth - 672 * k) / 2 + "px"; st.top = (box.clientHeight * .44 - 556 * k) * .4 + "px";
 }
 function sync() {
   if (!G || G.kind !== "buck") return close();
   if (!box) build();
   document.body.classList.add("bs");
   if (!$("bs-help")) { const b = el("button", "", "❓"); b.id = "bs-help"; b.style.cssText = "border:0;border-radius:14px;background:var(--card);font-size:16px;padding:5px 12px"; b.onclick = help; $("emo-btn").after(b); }
-  if (gid !== G.id) { gid = G.id; seen = secretN = null; until = 0; timers.forEach(clearTimeout); timers = []; steal = false; eff = []; queue = 0; q(".eff").textContent = ""; q(".msg").textContent = ""; }
+  if (gid !== G.id) { gid = G.id; seen = secretN = null; until = 0; timers.forEach(clearTimeout); timers = []; steal = false; had = { true: [], false: [] }; eff = []; queue = 0; q(".eff").textContent = ""; q(".msg").textContent = ""; }
   const e = G.eng; if (!e || G.status === "waiting") return;
   const mine = G.you === "w" ? 1 : -1, x = e.last, n = x ? x.n : 0;
   if (seen !== null && n > seen) enqueue(x, x.by === mine);
@@ -188,8 +211,11 @@ function sync() {
   seen = n;
   if (e.secret && e.secret.n !== secretN) { if (secretN !== null) later(() => { note(e.secret.text); if (e.secret.text.startsWith("Патрон в стволе")) { pic(e.secret.text.includes("боевой") ? "gunlive" : "gunblank"); later(() => pic("gun"), 4500); } }, 1400); secretN = e.secret.n; } else if (secretN === null) secretN = 0;
   items(e);
-  const bolts = (v, cuff) => "⚡".repeat(Math.max(0, v)) + "▫".repeat(Math.max(0, e.max - Math.max(0, v))) + (cuff ? "⛓" : "");
-  q(".clock .lo").textContent = bolts(e.hp.opp, e.cuffed === "opp"); q(".clock .lm").textContent = bolts(e.hp.me, e.cuffed === "me");
+  const bolts = (v) => Array.from({ length: e.max }, (_, i) => `<svg viewBox="0 0 10 16"><path d="M6 0L0 9h4L3 16l7-10H6z" fill="${i < v ? "#ffc933" : "#4a4636"}"/></svg>`).join("");
+  q(".clock .lo").innerHTML = bolts(e.hp.opp); q(".clock .lm").innerHTML = bolts(e.hp.me);
+  const cuff = q(".cuff"); cuff.className = "cuff" + (e.cuffed ? " on " + e.cuffed : ""); q(".piece").classList.toggle("on", e.saw);
+  fit();
+  q(".body").classList.toggle("turn", G.status === "active" && G.turn !== G.you);
   q(".clock b").innerHTML = [...String(e.left).padStart(2, "0")].map((d) => digit(+d)).join("");
   const hp = (v) => "⚡".repeat(Math.max(0, v)) + "▫".repeat(e.max - Math.max(0, v));
   q(".hp.o").textContent = `${(G.you === "w" ? G.black : G.white) || "…"}  ${hp(e.hp.opp)}${e.cuffed === "opp" ? "  ⛓" : ""}`;
