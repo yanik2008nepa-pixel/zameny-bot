@@ -254,6 +254,7 @@ class SeaEngine:
             "left": {"me": self.remaining(side), "opp": self.remaining(enemy)},
             "total": len(FLEET), "sunk": self.sunk_lengths(enemy),
             "last": self.last, "turn_age": round(time.time() - self.turn_at, 1),
+            "wrecks": [self._cells(enemy, sid) for sid in range(1, len(FLEET) + 1) if self._sunk(enemy, sid)],
         }
         if self.phase == "over":
             out["enemy_ships"] = self.ships[enemy]
@@ -810,6 +811,8 @@ class BuckEngine:
         if item not in self.items[side]:
             raise GameError("У тебя нет такого предмета.")
         eff = item
+        if self.final and (item in ("cigs", "pills") or steal in ("cigs", "pills")):
+            raise GameError("Финальный раунд: лечения нет.")
         if item == "adren":
             if steal == "adren" or steal not in self.items[-side]:
                 raise GameError("Выбери предмет соперника.")
@@ -886,8 +889,12 @@ class BuckEngine:
             self._load()
             self.last["reload"] = self.loaded
 
+    @property
+    def final(self):
+        return self.wins[1] == 1 and self.wins[-1] == 1
+
     def bot_act(self, side, level=2):
-        have, known = self.items[side], self.known[side]
+        have, known = [i for i in self.items[side] if not (self.final and i in ("cigs", "pills"))], self.known[side]
 
         def use(i):
             self.act(side, {"t": "use", "item": i})
@@ -915,7 +922,7 @@ class BuckEngine:
         return (("1-0" if self.winner == 1 else "0-1"), "buck") if self.winner else None
 
     def view(self, side):
-        return {"hp": {"me": self.hp[side], "opp": self.hp[-side]}, "max": self.max, "items": {"me": self.items[side], "opp": self.items[-side]},
+        return {"final": self.final, "hp": {"me": self.hp[side], "opp": self.hp[-side]}, "max": self.max, "items": {"me": self.items[side], "opp": self.items[-side]},
                 "loaded": self.loaded, "left": len(self.chamber), "saw": self.saw, "round": self.round,
                 "cuffed": "me" if self.cuffed == side else "opp" if self.cuffed == -side else None,
                 "wins": {"me": self.wins[side], "opp": self.wins[-side]}, "last": self.last, "secret": self.secret[side]}

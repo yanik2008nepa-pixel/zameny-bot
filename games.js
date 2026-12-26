@@ -10,6 +10,15 @@ body.xg #bwrap, body.xg .player { display:none }
 #xg .new { animation:xgpop .5s } @keyframes xgpop { 0% { transform:scale(1.5); filter:brightness(2) } 100% { transform:scale(1) } }
 #xg .small { width:58%; font-size:10px } #xg .small .c { font-size:10px; border-radius:2px }
 #xg .m .grid, #xg .grid.m { background:#666 } #xg .m .c { background:#b9c0c8; color:#123 } #xg .m .c.o { background:#eee } #xg .m .c.boom { background:#e33 }
+#xg .sea { display:grid; grid-template:14px auto / 14px 1fr; width:100% } #xg .sea.small { width:64%; margin:0 auto }
+#xg .sea .top { grid-column:2; display:grid; grid-template-columns:repeat(10,1fr) } #xg .sea .left { display:grid; grid-template-rows:repeat(10,1fr) } #xg .sea b { font-size:10px; display:flex; align-items:center; justify-content:center }
+#xg .sea .f { position:relative; aspect-ratio:1 } #xg .sea .grid { position:absolute; inset:0; gap:0; padding:0; border-radius:0; grid-template-rows:repeat(10,1fr) }
+#xg .sea .c { position:relative; aspect-ratio:auto; background:transparent; border:1px solid #06294f; border-radius:0 } #xg .sea .sp { position:absolute; object-fit:fill; padding:1px; box-sizing:border-box; pointer-events:none }
+#xg .sea .c.hit::before, #xg .sea .c.hit::after, #xg .sea .c.miss::before, #xg .sea .c.miss::after { content:""; position:absolute; z-index:2; left:8%; top:44%; width:84%; height:13%; border-radius:3px; background:#b30f12; rotate:45deg } #xg .sea .c::after { rotate:-45deg !important }
+#xg .sea .c.miss::before, #xg .sea .c.miss::after { background:#dcefff99; height:9% }
+#xg .sea .ring { position:absolute; border:2px dashed #fff; box-sizing:border-box; pointer-events:none }
+#xg .sea .fire { position:absolute; width:10%; height:10%; pointer-events:none; z-index:3; background:radial-gradient(circle at 50% 65%,#fff6a0 0 14%,#ff9a1f 30%,#d62b0088 48%,transparent 68%),radial-gradient(circle at 40% 25%,#222a 0 25%,transparent 55%); animation:burn .45s infinite alternate }
+@keyframes burn { to { transform:scale(1.18,1.3) translateY(-8%) } } #xg .sea .fire.boom { animation:boom 1s ease-out, burn .45s 1s infinite alternate } @keyframes boom { 0% { transform:scale(0) } 35% { transform:scale(4); filter:brightness(2.2) } 100% { transform:scale(1) } }
 #xg .row { display:flex; gap:8px; margin:8px 0 } #xg .row .btn { flex:1 }
 #xg .vp { position:relative; height:38vh; min-height:220px; overflow:hidden; border-radius:14px; background:#1f6b45; touch-action:none; cursor:grab }
 #xg .table { position:absolute; left:50%; top:50%; width:max-content; display:flex; flex-wrap:wrap; gap:3px; flex-direction:column; justify-content:center; align-items:stretch; color:#fff }
@@ -78,29 +87,48 @@ function place() {
   button(r, "Отмена", "ghost", () => { draft = null; sync(); });
   if (!free.length) button(r, "Сохранить", "", async () => { const ships = draft; await act({ t: "place", ships }); draft = null; sync(); });
 }
+// поле с водой, буквами и цифрами; корабли - картинки строго по клеткам
+function board(node, ships, wrecks, boom) {
+  const w = el("div", "sea"), top = el("div", "top"), left = el("div", "left"), f = el("div", "f");
+  [..."АБВГДЕЖЗИК"].forEach((c) => top.appendChild(el("b", "", c))); for (let i = 1; i <= 10; i++) left.appendChild(el("b", "", i));
+  node.style.background = `url(${BSA.water})`; f.appendChild(node);
+  ships.forEach((cells) => {
+    const x = cells[0] % 10, y = Math.floor(cells[0] / 10), v = cells.length > 1 && cells[1] - cells[0] === 10, n = cells.length;
+    const im = el("img", "sp"); im.src = BSA[(v ? "vship" : "ship") + n];
+    im.style.cssText = `left:${x * 10}%;top:${y * 10}%;width:${v ? 10 : n * 10}%;height:${v ? n * 10 : 10}%`; f.appendChild(im);
+  });
+  wrecks.forEach((cells) => {
+    const xs = cells.map((c) => c % 10), ys = cells.map((c) => Math.floor(c / 10)), x0 = Math.max(0, Math.min(...xs) - 1), y0 = Math.max(0, Math.min(...ys) - 1);
+    const o = el("div", "ring"); o.style.cssText = `left:${x0 * 10}%;top:${y0 * 10}%;width:${(Math.min(9, Math.max(...xs) + 1) - x0 + 1) * 10}%;height:${(Math.min(9, Math.max(...ys) + 1) - y0 + 1) * 10}%`; f.appendChild(o);
+    cells.forEach((c) => { const p = el("div", "fire" + (cells.includes(boom) ? " boom" : "")); p.style.left = (c % 10) * 10 + "%"; p.style.top = Math.floor(c / 10) * 10 + "%"; f.appendChild(p); });
+  });
+  w.append(top, left, f); return w;
+}
+const shipsOf = (g) => [...new Set(g.filter(Boolean))].map((id) => g.map((v, i) => (v === id ? i : -1)).filter((i) => i >= 0));
 function sea(e) {
   const mine = G.you === "w" ? 1 : -1, last = e.last, fresh = last && last.n !== lastN;
   const at = (i, byMe) => fresh && (last.by === mine) === byMe && last.y * 10 + last.x === i;
-  const mark = (c, v) => { if (v === 1) { c.classList.add("miss"); c.textContent = "•"; } if (v === 2) { c.classList.add("hit"); c.textContent = "🔥"; } if (v === 3) { c.classList.add("sunk"); c.textContent = "✖"; } };
-  const own = (c, i) => { if (e.own[i]) c.classList.add("ship"); mark(c, e.enemy_shots[i]); if (at(i, false)) c.classList.add("new"); };
+  const mark = (c, v) => { if (v) c.classList.add(v === 1 ? "miss" : "hit"); };
+  const own = (c, i) => { mark(c, e.enemy_shots[i]); if (at(i, false)) c.classList.add("new"); };
   if (e.phase !== "setup" || e.ready.me) draft = null;
   if (draft) return place();
+  const mineShips = shipsOf(e.own), myWrecks = mineShips.filter((s) => s.every((i) => e.enemy_shots[i] === 3)), cell = fresh ? last.y * 10 + last.x : -1;
   if (e.phase === "setup") {
     box.appendChild(el("h4", "", "🚢 Твой флот"));
-    box.appendChild(grid(10, 100, own));
+    box.appendChild(board(grid(10, 100, own), mineShips, [], -1));
     if (e.ready.me) box.appendChild(el("h4", "", "Готово! Ждём соперника…"));
     else { const r = el("div", "row"); box.appendChild(r); button(r, "🎲 Переставить", "ghost", () => act({ t: "shuffle" })); button(r, "✅ Готов", "", () => act({ t: "ready" })); button(box, "✍️ Расставить самому", "ghost", () => { draft = Array(100).fill(0); sync(); }); }
     return;
   }
   const my = G.status === "active" && G.turn === G.you;
   box.appendChild(el("h4", "", `🎯 Радар · кораблей у соперника: ${e.left.opp}`));
-  box.appendChild(grid(10, 100, (c, i) => {
-    mark(c, e.radar[i]); if (e.enemy_ships && e.enemy_ships[i] && !e.radar[i]) c.classList.add("ship");
+  box.appendChild(board(grid(10, 100, (c, i) => {
+    mark(c, e.radar[i]);
     if (at(i, true)) c.classList.add("new");
     c.onclick = () => { if (my && !e.radar[i]) act({ t: "shoot", x: i % 10, y: Math.floor(i / 10) }); };
-  }));
+  }), e.enemy_ships ? shipsOf(e.enemy_ships) : e.wrecks, e.wrecks, last && last.by === mine ? cell : -1));
   box.appendChild(el("h4", "", `🚢 Твой флот: ${e.left.me} · попаданий ${e.stat.me.hit}, промахов ${e.stat.me.miss}`));
-  box.appendChild(grid(10, 100, own, "small"));
+  const mini = board(grid(10, 100, own), mineShips, myWrecks, last && last.by !== mine ? cell : -1); mini.classList.add("small"); box.appendChild(mini);
   if (fresh && last.res === "sunk") toast(last.by === mine ? "Корабль потоплен!" : "Ваш корабль потоплен");
 }
 
