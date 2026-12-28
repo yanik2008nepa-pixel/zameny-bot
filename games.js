@@ -17,7 +17,12 @@ body.xg #bwrap, body.xg .player { display:none }
 #xg .sea .c.hit::before, #xg .sea .c.hit::after, #xg .sea .c.miss::before, #xg .sea .c.miss::after { content:""; position:absolute; z-index:2; left:8%; top:44%; width:84%; height:13%; border-radius:3px; background:#b30f12; rotate:45deg } #xg .sea .c::after { rotate:-45deg !important }
 #xg .sea .c.miss::before, #xg .sea .c.miss::after { background:#dcefff99; height:9% }
 #xg .sea .ring { position:absolute; border:2px dashed #fff; box-sizing:border-box; pointer-events:none }
-#xg .sea .fire { position:absolute; width:10%; height:10%; pointer-events:none; z-index:3; background:radial-gradient(circle at 50% 65%,#fff6a0 0 14%,#ff9a1f 30%,#d62b0088 48%,transparent 68%),radial-gradient(circle at 40% 25%,#222a 0 25%,transparent 55%); animation:burn .45s infinite alternate }
+#xg .sea .sp.dead { filter:grayscale(1) brightness(.62) } #xg .sea .cross { animation:fadein .8s both; position:absolute; width:10%; height:10%; z-index:2; pointer-events:none; background:linear-gradient(45deg,transparent 44%,#c4151a 44% 56%,transparent 56%),linear-gradient(-45deg,transparent 44%,#c4151a 44% 56%,transparent 56%) }
+#xg .sea .fire { position:absolute; width:10%; height:10%; pointer-events:none; z-index:3; transition:opacity .9s } #xg .sea .fire.out { opacity:0 }
+#xg .sea .fire img { position:absolute; left:12%; bottom:18%; width:76%; transform-origin:50% 100%; animation:flick .38s var(--d) infinite alternate ease-in-out } @keyframes fadein { from { opacity:0 } } @keyframes flick { from { transform:scale(.9,1) skewX(4deg) } to { transform:scale(1,1.22) skewX(-5deg) } }
+#xg .sea .fire u { position:absolute; left:20%; top:5%; width:70%; height:70%; border-radius:50%; background:radial-gradient(#111d,#1110 70%); animation:puff 1.8s var(--d) infinite linear } #xg .sea .fire u+u { animation-delay:-1s } @keyframes puff { from { transform:translate(0,0) scale(.5); opacity:.9 } to { transform:translate(30%,-90%) scale(1.5); opacity:0 } }
+#xg .sea .blast { position:absolute; width:10%; z-index:4; pointer-events:none; animation:blast .9s ease-out both } @keyframes blast { 0% { transform:scale(.3) } 35% { transform:scale(3.4); filter:brightness(1.6) } 100% { transform:scale(2.6); opacity:0 } }
+#xg .sea .nofire { position:absolute; width:10%; height:10%; pointer-events:none; z-index:3; background:radial-gradient(circle at 50% 65%,#fff6a0 0 14%,#ff9a1f 30%,#d62b0088 48%,transparent 68%),radial-gradient(circle at 40% 25%,#222a 0 25%,transparent 55%); animation:burn .45s infinite alternate }
 @keyframes burn { to { transform:scale(1.18,1.3) translateY(-8%) } } #xg .sea .fire.boom { animation:boom 1s ease-out, burn .45s 1s infinite alternate } @keyframes boom { 0% { transform:scale(0) } 35% { transform:scale(4); filter:brightness(2.2) } 100% { transform:scale(1) } }
 #xg .row { display:flex; gap:8px; margin:8px 0 } #xg .row .btn { flex:1 }
 #xg .vp { position:relative; height:38vh; min-height:220px; overflow:hidden; border-radius:14px; background:#1f6b45; touch-action:none; cursor:grab }
@@ -88,6 +93,12 @@ function place() {
   if (!free.length) button(r, "Сохранить", "", async () => { const ships = draft; await act({ t: "place", ships }); draft = null; sync(); });
 }
 // поле с водой, буквами и цифрами; корабли - картинки строго по клеткам
+const sunkAt = new Map(), BURN = 7000;     // после уничтожения корабль горит 7 секунд, потом остаётся серым
+function age(cells, boom) {
+  const key = G.id + ":" + cells.join(",");
+  if (!sunkAt.has(key)) sunkAt.set(key, cells.includes(boom) ? Date.now() : 0);
+  return Date.now() - sunkAt.get(key);
+}
 function board(node, ships, wrecks, boom) {
   const w = el("div", "sea"), top = el("div", "top"), left = el("div", "left"), f = el("div", "f");
   [..."АБВГДЕЖЗИК"].forEach((c) => top.appendChild(el("b", "", c))); for (let i = 1; i <= 10; i++) left.appendChild(el("b", "", i));
@@ -100,7 +111,15 @@ function board(node, ships, wrecks, boom) {
   wrecks.forEach((cells) => {
     const xs = cells.map((c) => c % 10), ys = cells.map((c) => Math.floor(c / 10)), x0 = Math.max(0, Math.min(...xs) - 1), y0 = Math.max(0, Math.min(...ys) - 1);
     const o = el("div", "ring"); o.style.cssText = `left:${x0 * 10}%;top:${y0 * 10}%;width:${(Math.min(9, Math.max(...xs) + 1) - x0 + 1) * 10}%;height:${(Math.min(9, Math.max(...ys) + 1) - y0 + 1) * 10}%`; f.appendChild(o);
-    cells.forEach((c) => { const p = el("div", "fire" + (cells.includes(boom) ? " boom" : "")); p.style.left = (c % 10) * 10 + "%"; p.style.top = Math.floor(c / 10) * 10 + "%"; f.appendChild(p); });
+    const t = age(cells, boom), at = (n, c) => { n.style.left = (c % 10) * 10 + "%"; n.style.top = Math.floor(c / 10) * 10 + "%"; f.appendChild(n); return n; };
+    cells.forEach((c) => { at(el("div", "cross"), c).style.animationDelay = Math.max(0, BURN - age(cells, boom) - 900) + "ms"; });
+    [...f.querySelectorAll(".sp")].forEach((im) => { if (parseInt(im.style.left) === (cells[0] % 10) * 10 && parseInt(im.style.top) === Math.floor(cells[0] / 10) * 10) im.classList.add("dead"); });
+    if (t >= BURN) return;
+    cells.forEach((c, i) => {
+      const p = at(el("div", "fire"), c); p.innerHTML = `<u></u><u></u><img src="${BSA.flame}">`;
+      p.style.setProperty("--d", -(i * .23 + .1) + "s"); setTimeout(() => p.classList.add("out"), BURN - t - 900); setTimeout(() => p.remove(), BURN - t);
+    });
+    if (t < 900) { const b = el("img", "blast"); b.src = BSA.boom; const mid = cells[Math.floor(cells.length / 2)]; b.style.animationDelay = -t + "ms"; at(b, mid); setTimeout(() => b.remove(), 900 - t); }
   });
   w.append(top, left, f); return w;
 }
@@ -108,7 +127,7 @@ const shipsOf = (g) => [...new Set(g.filter(Boolean))].map((id) => g.map((v, i) 
 function sea(e) {
   const mine = G.you === "w" ? 1 : -1, last = e.last, fresh = last && last.n !== lastN;
   const at = (i, byMe) => fresh && (last.by === mine) === byMe && last.y * 10 + last.x === i;
-  const mark = (c, v) => { if (v) c.classList.add(v === 1 ? "miss" : "hit"); };
+  const mark = (c, v) => { if (v) c.classList.add(v === 1 ? "miss" : v === 2 ? "hit" : "sunk"); };    // у уничтоженного крестик один, поверх корабля
   const own = (c, i) => { mark(c, e.enemy_shots[i]); if (at(i, false)) c.classList.add("new"); };
   if (e.phase !== "setup" || e.ready.me) draft = null;
   if (draft) return place();

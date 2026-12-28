@@ -64,7 +64,7 @@ body.bs #actions { position:fixed; left:10px; right:10px; bottom:calc(env(safe-a
 #bs-msg { min-height:18px; margin:3px auto; font-size:12px } #bs-eff { max-height:44px; overflow:auto; font-size:11px; line-height:1.3; padding:3px 8px }
 #bs .stage { overflow:hidden; -webkit-mask-image:linear-gradient(#000 88%,transparent) } #bs .stage .room { left:0; top:0; width:100%; height:100%; -webkit-mask-image:none }
 #bs .stage .fig { pointer-events:none; -webkit-mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 62%,transparent); mask-image:radial-gradient(ellipse 21% 36% at 50% 72%,#000 62%,transparent) }
-#bs .body { inset:0; transform-origin:50% 95%; animation:breath 3.8s ease-in-out infinite; transition:scale .6s; pointer-events:none } #bs .body.turn { scale:1.04 } #bs .body.lean { scale:1.11 } @keyframes breath { 50% { transform:translateY(-3px) scale(1.014) } }
+#bs .body { inset:0; transform-origin:50% 95%; animation:breath 3.8s ease-in-out infinite, sway 11s ease-in-out infinite; transition:scale .6s; pointer-events:none } #bs .body.turn { scale:1.04 } #bs .body.lean { scale:1.11 } @keyframes sway { 0%,55%,100% { rotate:0deg } 65% { rotate:.7deg } 80% { rotate:-.6deg } } @keyframes breath { 50% { transform:translateY(-3px) scale(1.014) } }
 #bs .lid { top:56.3%; width:3.6%; height:2.6%; border-radius:50%; background:#0b0806; transform:scaleY(0); animation:blink 5s infinite } @keyframes blink { 0%,93%,100% { transform:scaleY(0) } 96% { transform:scaleY(1.3) } }
 #bs .cuff { right:24%; width:15%; z-index:2; filter:drop-shadow(0 6px 4px #000b); transition:.6s cubic-bezier(.3,1.4,.5,1); opacity:0; scale:2 } #bs .cuff.on { opacity:1; scale:1 } #bs .cuff.opp { top:50% } #bs .cuff.me { top:70% }
 #bs .piece { z-index:2; right:6%; top:69%; width:13%; aspect-ratio:137/184; background:right center/auto 100% no-repeat; rotate:14deg; opacity:0; translate:0 -60px; transition:.6s cubic-bezier(.4,0,.6,1.7); filter:brightness(1.3) drop-shadow(0 6px 4px #000b) } #bs .piece.on { opacity:1; translate:0 0 }
@@ -89,13 +89,6 @@ const q = (s) => (s === ".msg" ? $("bs-msg") : s === ".eff" ? $("bs-eff") : box.
 const SEG = ["abcdef", "bc", "abged", "abgcd", "fgbc", "afgcd", "afgedc", "abc", "abcdefg", "abcdfg"];
 const RECT = { a: "3,0,10,3", b: "13,2,3,11", c: "13,15,3,11", d: "3,25,10,3", e: "0,15,3,11", f: "0,2,3,11", g: "3,12.5,10,3" };
 const digit = (n) => `<svg viewBox="0 0 16 28">${Object.entries(RECT).map(([k, r]) => { const [x, y, w, h] = r.split(","); return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="${SEG[n].includes(k) ? "#8dff86" : "#14241555"}"/>`; }).join("")}</svg>`;
-// рука соперника: появляется, только когда он что-то берёт
-const HAND = `<svg viewBox="0 0 100 150"><path d="M30 0h40l6 70-8 6H32l-8-6z" fill="#1b1610"/><path d="M26 66h48l4 34c2 14-4 20-6 34-2 12-12 12-11 0l1-18-6 2-1 24c-1 12-13 12-13 0V118l-5-1-2 22c-2 12-13 9-12-2l2-26-6-6-6 14c-6 9-14 3-9-7l13-28z" fill="#2a2119" stroke="#4a3b2a" stroke-width="2"/></svg>`;
-function reach(x, y, right) {
-  const h = el("div", "hand" + (right ? " r" : "")); h.innerHTML = HAND; h.style.left = x + "%"; h.style.top = "40%"; box.appendChild(h);
-  void h.offsetWidth; h.style.opacity = 1; h.style.top = y + "%";
-  later(() => { h.style.top = "40%"; h.style.opacity = 0; }, 800); later(() => h.remove(), 1500);
-}
 function loading(text, r) { const o = q(".load"); o.textContent = text; o.classList.add("on");
   if (r) { const sh = el("div", "sh"); [...Array(r.live).fill(""), ...Array(r.blank).fill("k")].forEach((c, i) => { const s = el("i", c); s.style.animationDelay = 1.8 + i * .14 + "s"; sh.appendChild(s); }); o.appendChild(sh); play("reload"); } later(() => o.classList.remove("on"), 3200); }
 const later = (fn, ms) => timers.push(setTimeout(() => { if (box) fn(); }, ms));
@@ -188,7 +181,7 @@ function event(x, mine) {
   if (x.t === "use") {
     const k = x.stolen || x.item;
     if (!mine) { q(".body").classList.add("lean"); later(() => q(".body").classList.remove("lean"), 1500); }
-    if (!mine) { const i = [...q(".row.o").children].find((n) => n.alt === NAMES[x.item]); reach(i ? (i.offsetLeft + q(".row.o").offsetLeft + i.offsetWidth / 2) / box.clientWidth * 100 : 50, 49); }
+    
     if (x.stolen) { fly("adren", mine); later(() => fly(k, mine, mine ? "41%" : "86%"), 500); } else fly(k, mine);
     q(".msg").textContent = `${who}: ${x.stolen ? "адреналин → " : ""}${NAMES[k]}` + (k === "beer" ? ` · выброшен ${shellName}` : "") + (x.heal ? ` · ${x.heal > 0 ? "+2" : "−1"} HP` : "") + (k === "inverter" ? " · патрон перевёрнут" : "");
     if (k === "beer") later(() => rack(x.shell), 600);
@@ -196,7 +189,7 @@ function event(x, mine) {
     if (x.heal < 0) later(() => anim(mine ? ".red" : ".tint", mine ? "go" : "hurt"), 1100);
   } else {
     const atMe = mine === (x.target === "self"), gun = q(".gun");
-    gun.classList.add(atMe ? "self" : "enemy"); gun.classList.toggle("sawed", !!x.sawed); if (!mine) { anim(".body", "lean"); reach(32, 60); reach(68, 60, true); }
+    gun.classList.add(atMe ? "self" : "enemy"); gun.classList.toggle("sawed", !!x.sawed); if (!mine) { anim(".body", "lean"); }
     q(".msg").textContent = who + (x.target === "self" ? " — в себя…" : mine ? " — в соперника…" : " — в вас…");
     later(() => {
       if (x.dmg) { play("shot"); box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake"); anim(".gun", "bang"); anim(".gun", "kick"); if (atMe) anim(".red", "go"); else anim(".tint", "hurt"); haptic("err"); }

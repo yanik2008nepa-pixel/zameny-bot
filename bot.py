@@ -2821,6 +2821,7 @@ def menu_markup(chat_id: int = 0) -> InlineKeyboardMarkup:
         [B("🔔 Уведомления", callback_data="menu:n")],
         [B(f"🔀 Сравнение с расписанием: {'вкл' if get_cmp(chat_id) else 'выкл'}", callback_data="menu:c")],
         [B("🆘 Помощь", callback_data="menu:h")],
+        *([[B("🛠 Админ-панель", callback_data="adm:panel")]] if chat_id in ADMIN_IDS else []),
         [B("✖️ Закрыть", callback_data="menu:x")],
     ])
 
@@ -3884,6 +3885,39 @@ async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ---------- Панель админа (кнопки) ----------
 
+ADMIN_HELP = """📋 Команды администратора
+
+👥 Люди
+/users - все пользователи (/users no - без доступа)
+/msg id текст - личное сообщение
+/send текст - рассылка подписчикам
+/stats - статистика
+
+🔒 Запреты
+/ban id [срок], /unban id, /banlist
+/zamoff id - отключить замены (игры остаются)
+/zamon id - вернуть, /zamlist - список
+/revoke id - забрать доступ
+
+🔑 Ключи
+/key [срок] [кол-во], /keys, /delkey КЛЮЧ
+/unbankey [кол-во], /grantall срок [notify]
+/access on|off - проверка ключа
+
+🔔 Замены и напоминания
+/broadcast on|off - рассылка замен
+/zapoi дата - отдых бота, /zapoi off
+/site [дата] - что бот видит на сайте
+/setfile ссылка, /clearfiles - источники Google Диска
+
+🚪 Кабинеты
+/roomsoff, /roomtest [кабинет], /roomcheck [дата]
+
+💬 Группы и данные
+/groups, /testgroups, /backup
+/admin - панель с кнопками"""
+
+
 def admin_markup() -> InlineKeyboardMarkup:
     on, B = DATA["access"]["required"], InlineKeyboardButton
     return InlineKeyboardMarkup([
@@ -3895,6 +3929,8 @@ def admin_markup() -> InlineKeyboardMarkup:
         [B("🔓 Выключить проверку ключа" if on else "🔒 Включить проверку ключа", callback_data="adm:toggle")],
         [B("🔇 Выключить рассылку замен" if DATA["broadcast"]["on"] else "📢 Включить рассылку замен", callback_data="adm:bc")],
         [B("✅ Вернуть кабинеты" if rooms_forced_off() else "🚫 Выключить кабинеты до 00:00", callback_data="adm:rm")],
+        [B("🍻 Отдых бота", callback_data="adm:rest"), B("🔒 Без замен", callback_data="adm:nozam")],
+        [B("📋 Все команды", callback_data="adm:cmds")],
     ])
 
 
@@ -3921,7 +3957,18 @@ async def admin_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await q.answer()
     action, chat_id = q.data.split(":", 1)[1], q.message.chat_id
-    if action.startswith("key:"):
+    if action == "panel":
+        await context.bot.send_message(chat_id, "🛠 Панель администратора. Все команды - по кнопке «📋 Все команды».", reply_markup=admin_markup())
+    elif action == "cmds":
+        await context.bot.send_message(chat_id, ADMIN_HELP)
+    elif action == "rest":
+        until = DATA["rest"].get("until", "")
+        await context.bot.send_message(chat_id, (f"Бот отдыхает, напоминания вернутся {date.fromisoformat(until):%d.%m.%Y}." if until else "Напоминания работают.")
+                                       + "\n\n/zapoi 09.01 - отдых до даты\n/zapoi off - вернуть раньше")
+    elif action == "nozam":
+        await context.bot.send_message(chat_id, "Без доступа к заменам:\n" + ("\n".join(DATA["nozam"]) or "никого")
+                                       + "\n\n/zamoff <id> - отключить\n/zamon <id> - вернуть")
+    elif action.startswith("key:"):
         dur = parse_term(action[4:])
         if dur is not None:
             await context.bot.send_message(chat_id, key_card(create_key(1, dur)), parse_mode="Markdown")
