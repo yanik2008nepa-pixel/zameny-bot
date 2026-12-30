@@ -250,6 +250,7 @@ def new_pref(morning: bool, hhmm: str = MORNING_DEFAULT, evening: bool = False, 
 def fix_data(d):
     """Добавляет недостающие поля и переносит старые форматы."""
     d.setdefault("subs", [])
+    d.setdefault("dz_open", False)  # True - дифзачет открыт без ключей (/dzopen on)
     d.setdefault("dz", {})  # user_id -> {"until": конец доступа к дифзачету (0 = навсегда), "granted"}
     d.setdefault("manual", {})  # дата ISO -> замены, разобранные с фото админа: {changes, info, rooms, photos, ts}
     d.setdefault("kb", {})  # user_id -> версия нижних кнопок, которую бот уже показал этому человеку
@@ -1174,7 +1175,7 @@ def has_access(uid: int) -> bool:
 
 def has_dz_access(uid: int) -> bool:
     """Доступ к дифзачету: админы всегда, остальные только после ввода ключа дифзачета."""
-    if uid in ADMIN_IDS:
+    if uid in ADMIN_IDS or DATA["dz_open"]:
         return True
     a = DATA["dz"].get(str(uid))
     return bool(a) and (not a["until"] or time.time() < a["until"])
@@ -1468,10 +1469,32 @@ async def dzkey_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         + "\n".join(f"`{fmt_key(k)}`" for k in keys), parse_mode="Markdown")
 
 
+def set_dz_open(on: bool) -> str:
+    DATA["dz_open"] = on
+    save_data()
+    return ("🔓 Дифзачет открыт для всех: ключ не нужен. Закрыть: /dzopen off" if on else
+            "🔒 Дифзачет снова по ключу. У кого ключ уже введён, доступ сохранился.")
+
+
+async def dzopen_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/dzopen on|off - открыть дифзачет без ключей или снова закрыть (только для ADMIN_IDS)."""
+    if not _admin_only(update):
+        await update.message.reply_text(not_admin_text(update))
+        return
+    args = [a.lower() for a in (context.args or [])]
+    if not args or args[0] not in ("on", "off", "вкл", "выкл"):
+        await update.message.reply_text(
+            f"Дифзачет сейчас: {'открыт для всех' if DATA['dz_open'] else 'по ключу'}.\n\n"
+            "/dzopen on - без ключей\n/dzopen off - по ключу")
+        return
+    await update.message.reply_text(set_dz_open(args[0] in ("on", "вкл")))
+
+
 def dz_list_text() -> str:
     rows = [f"{u} — {DATA['stats']['users'].get(u, {}).get('name') or 'без имени'}: {until_label(a['until'])}"
-            for u, a in DATA["dz"].items() if has_dz_access(int(u))]
-    return ("📝 Доступ к дифзачету:\n" + ("\n".join(rows) or "пока никого") + "\n\n/dzoff id - забрать")[:4000]
+            for u, a in DATA["dz"].items() if not a["until"] or a["until"] > time.time()]
+    head = "🔓 Сейчас дифзачет открыт для всех.\n\n" if DATA["dz_open"] else ""
+    return (head + "📝 Доступ по ключу:\n" + ("\n".join(rows) or "пока никого") + "\n\n/dzoff id - забрать")[:4000]
 
 
 async def dz_admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3999,6 +4022,7 @@ ADMIN_HELP = """📋 Команды администратора
 
 📝 Дифзачет
 /dzkey [срок] [кол-во] - ключи, /dzlist, /dzoff id
+/dzopen on|off - открыть всем без ключей / вернуть ключи
 
 🔔 Замены и напоминания
 /broadcast on|off - рассылка замен
@@ -4022,6 +4046,7 @@ def admin_markup() -> InlineKeyboardMarkup:
         [B("🔓 Ключ разбана", callback_data="adm:unban")],
         [B("📝 Дифзачет: 7 дней", callback_data="adm:dzkey:7d"), B("📝 Дифзачет: навсегда", callback_data="adm:dzkey:0")],
         [B("📝 Кто с дифзачетом", callback_data="adm:dzlist")],
+        [B("🔒 Дифзачет: вернуть ключи" if DATA["dz_open"] else "🔓 Дифзачет: открыть всем", callback_data="adm:dzopen")],
         [B("🎁 Выдать доступ всем", callback_data="adm:ga")],
         [B("📋 Ключи", callback_data="adm:keys"), B("👥 Пользователи", callback_data="adm:users")],
         [B("🔓 Выключить проверку ключа" if on else "🔒 Включить проверку ключа", callback_data="adm:toggle")],
@@ -4074,6 +4099,13 @@ async def admin_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         dur = parse_term(action[6:])
         if dur is not None:
             await context.bot.send_message(chat_id, key_card(create_key(1, dur, "dz")), parse_mode="Markdown")
+    elif action == "dzopen":
+        text = set_dz_open(not DATA["dz_open"])
+        try:
+            await q.message.edit_reply_markup(reply_markup=admin_markup())
+        except BadRequest:
+            pass
+        await context.bot.send_message(chat_id, text)
     elif action == "dzlist":
         await context.bot.send_message(chat_id, dz_list_text())
     elif action == "unban":
@@ -4291,7 +4323,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     DATA["kb"][str(update.effective_user.id)] = KB_VERSION  # /start и так присылает актуальные кнопки
     set_sub(update.effective_chat.id, True)
     await update.message.reply_text(
-        f"«{DZ_BUTTON}» — тест по УиСПИ (нужен ключ). "
+        f"«{DZ_BUTTON}» — тест по УиСПИ. "
         "«⚡ Быстро» — замены, пары на завтра и пары на сегодня.\n"
         "«⚙️ Другое» — расписание на любой день недели (Пн–Сб, там же можно глянуть замены), настройки уведомлений и помощь.\n"
         "Можно уточнять день: «Пары пятница», «Пары пн», «Замены 05.10», «Пары послезавтра».\n\n"
@@ -5448,6 +5480,7 @@ def main():
     app.add_handler(CommandHandler("dzkey", dzkey_cmd))
     app.add_handler(CommandHandler(["dzlist", "dzoff"], dz_admin_cmd))
     app.add_handler(CommandHandler("dz", dz_button))
+    app.add_handler(CommandHandler("dzopen", dzopen_cmd))
     app.add_handler(CommandHandler("keys", keys_cmd))
     app.add_handler(CommandHandler(["grantall", "giveall"], grantall_cmd))
     app.add_handler(CommandHandler("unbankey", unbankey_cmd))
