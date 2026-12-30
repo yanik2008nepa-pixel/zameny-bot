@@ -94,10 +94,11 @@ DAYS = ["понедельник", "вторник", "среда", "четвер�
 SKIP = {"√", "✓"}  # значок "как выше"
 MENU_BUTTON = "⚙️ Другое"
 GAMES_BUTTON = "🎮 Игры"
-KB_VERSION = 3   # номер раскладки нижних кнопок: увеличь, когда меняешь KEYBOARD, и бот обновит кнопки у всех
+DZ_BUTTON = "📝 Дифзачет"    # тест по УиСПИ: админам всегда, остальным по отдельному ключу
+KB_VERSION = 4   # номер раскладки нижних кнопок: увеличь, когда меняешь KEYBOARD, и бот обновит кнопки у всех
 QUICK_BUTTON = "⚡ Быстро"   # открывает 3 кнопки: Замены, Пары завтра, Пары сегодня
 KEYBOARD = ReplyKeyboardMarkup(
-    [["Есть ли замены?", QUICK_BUTTON], [GAMES_BUTTON, MENU_BUTTON]], resize_keyboard=True, is_persistent=True
+    [[DZ_BUTTON, QUICK_BUTTON], [GAMES_BUTTON, MENU_BUTTON]], resize_keyboard=True, is_persistent=True
 )  # кнопки внизу; Расписание, Уведомления и Помощь спрятаны в меню «Другое»
 MENU_BACK = "menu:o"        # callback_data кнопки «Назад»: возвращает в меню «Другое»
 BACK_LABEL = "↩️ Назад"
@@ -249,6 +250,7 @@ def new_pref(morning: bool, hhmm: str = MORNING_DEFAULT, evening: bool = False, 
 def fix_data(d):
     """Добавляет недостающие поля и переносит старые форматы."""
     d.setdefault("subs", [])
+    d.setdefault("dz", {})  # user_id -> {"until": конец доступа к дифзачету (0 = навсегда), "granted"}
     d.setdefault("manual", {})  # дата ISO -> замены, разобранные с фото админа: {changes, info, rooms, photos, ts}
     d.setdefault("kb", {})  # user_id -> версия нижних кнопок, которую бот уже показал этому человеку
     d.setdefault("groups", {})  # chat_id (отрицательный) -> {"title", "type", "added_by"}: группы и каналы, куда шлём только замены
@@ -1170,6 +1172,22 @@ def has_access(uid: int) -> bool:
     return bool(a) and (not a["until"] or time.time() < a["until"])
 
 
+def has_dz_access(uid: int) -> bool:
+    """Доступ к дифзачету: админы всегда, остальные только после ввода ключа дифзачета."""
+    if uid in ADMIN_IDS:
+        return True
+    a = DATA["dz"].get(str(uid))
+    return bool(a) and (not a["until"] or time.time() < a["until"])
+
+
+def grant_dz(uid: int, dur: int):
+    """Выдаёт доступ к дифзачету на dur секунд (0 = навсегда), действующий доступ продлевает."""
+    cur, now = DATA["dz"].get(str(uid)), time.time()
+    live = bool(cur) and (not cur["until"] or cur["until"] > now)
+    until = 0 if not dur or (live and not cur["until"]) else (cur["until"] if live else now) + dur
+    DATA["dz"][str(uid)] = {"until": until, "granted": now}
+
+
 def known_users() -> list:
     """Все, кто хоть раз пользовался ботом (личные чаты), кроме админов."""
     ids = {int(u) for u in DATA["stats"]["users"] if u.lstrip("-").isdigit()}
@@ -1215,7 +1233,9 @@ def redeem_key(uid: int, raw: str, kind: str = "access") -> str:
         return "used"
     k["uses"] += 1
     k["users"].append(uid)
-    if kind == "unban":
+    if kind == "dz":
+        grant_dz(uid, k["dur"])
+    elif kind == "unban":
         DATA["banned"].pop(str(uid), None)
         _muted_until.pop(uid, None)
         _strikes.pop(uid, None)
@@ -1279,6 +1299,9 @@ def try_key(uid: int, raw: str, kind: str = "access") -> str:
     k0 = DATA["access"]["keys"].get(norm_key(raw))
     if kind == "access" and a and not a["until"] and k0 and k0.get("kind", "access") == "access":
         return "forever"  # доступ уже вечный: ключ не расходуем
+    d = DATA["dz"].get(str(uid))
+    if kind == "dz" and d and not d["until"] and k0 and k0.get("kind") == "dz":
+        return "forever"
     res = redeem_key(uid, raw, kind)
     if res == "invalid":
         if not f or now - f[1] > FAIL_WINDOW:
@@ -1340,6 +1363,133 @@ async def nozam_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(done)
 
 
+# ---------- Дифзачет: тест по отдельному ключу ----------
+
+DZ_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dz_test.html")
+DZ_ERROR = ("❌ Ошибка 513\n\nНет ключа доступа к дифзачету. "
+            "Отправь ключ сообщением (вид XXXX-XXXX).")
+_dz_wait = {}  # user_id -> до какого времени ждём ключ после нажатия кнопки
+
+
+async def try_dz_key(msg, uid: int) -> bool:
+    """Если прислали ключ дифзачета (или неверный ключ сразу после ошибки 513), обрабатывает его."""
+    raw = (msg.text or "").strip() if msg else ""
+    m = re.match(r"(?i)^/start(?:@\w+)?\s+(\S+)$", raw)  # ссылка t.me/бот?start=КЛЮЧ
+    if m:
+        raw = m.group(1)
+    if not re.fullmatch(r"[A-Za-z0-9]{4}[- ]?[A-Za-z0-9]{4}", raw):
+        return False
+    k = DATA["access"]["keys"].get(norm_key(raw))
+    if k:
+        if k.get("kind") != "dz":
+            return False
+    elif _dz_wait.get(uid, 0) < time.time():
+        return False
+    res = try_key(uid, raw, "dz")
+    if res == "ok":
+        _dz_wait.pop(uid, None)
+        await msg.reply_text(f"✅ Ключ принят! Дифзачет открыт: {until_label(DATA['dz'][str(uid)]['until'])}.\n"
+                             f"Нажми «{DZ_BUTTON}».", reply_markup=KEYBOARD)
+    else:
+        await msg.reply_text(KEY_ERRORS[res])
+    return True
+
+
+def dz_url() -> str:
+    ext = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    return ext + "/dz" if ext and not CHESS_IMPORT_ERROR else ""
+
+
+async def dz_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Кнопка «📝 Дифзачет» или /dz."""
+    uid, msg = update.effective_user.id, update.message
+    AWAIT_TIME.pop(update.effective_chat.id, None)
+    if not has_dz_access(uid):
+        _dz_wait[uid] = time.time() + 600
+        await msg.reply_text(DZ_ERROR, reply_markup=KEYBOARD)
+        return
+    if not os.path.isfile(DZ_FILE):
+        await msg.reply_text("Файл теста не найден на сервере (dz_test.html).", reply_markup=KEYBOARD)
+        return
+    if dz_url():
+        await msg.reply_text("📝 Дифзачет по УиСПИ. Нажми кнопку ниже.", reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("📝 Открыть тест", web_app=WebAppInfo(url=dz_url()))]]))
+    else:  # веб-сервера нет: отдаём файлом без права пересылки
+        with open(DZ_FILE, "rb") as f:
+            await msg.reply_document(f, filename="dz_test.html", protect_content=True,
+                                     caption="📝 Дифзачет. Открой файл в браузере.")
+
+
+# Пустая страница-загрузчик: сам тест сервер отдаёт только после проверки подписи Telegram и ключа
+DZ_LOADER = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Дифзачет</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script></head>
+<body style="font:18px system-ui;text-align:center;padding:40px 20px;background:#fff;color:#222">
+<p id="s">Загрузка…</p><script>
+const tg = window.Telegram.WebApp; tg.ready(); tg.expand();
+fetch("/api/dz", {method: "POST", body: tg.initData})
+  .then(async r => { const t = await r.text(); if (!r.ok) throw new Error(t);
+                     document.open(); document.write(t); document.close(); })
+  .catch(e => { document.getElementById("s").textContent = e.message; });
+</script></body></html>"""
+
+
+def register_dz(web_app):
+    async def loader(request):
+        return aio_web.Response(text=DZ_LOADER, content_type="text/html")
+
+    async def content(request):
+        user = chess_web.validate_init_data(await request.text(), BOT_TOKEN)
+        if not user:
+            return aio_web.Response(status=401, text="Открой дифзачет кнопкой в боте.")
+        uid = int(user["id"])
+        if is_banned(uid) or not has_access(uid) or not has_dz_access(uid):
+            return aio_web.Response(status=403, text="Ошибка 513: нет доступа к дифзачету.")
+        return aio_web.FileResponse(DZ_FILE, headers={"Cache-Control": "no-store"})
+
+    web_app.router.add_get("/dz", loader)
+    web_app.router.add_post("/api/dz", content)
+
+
+async def dzkey_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/dzkey [срок] [кол-во] - ключи дифзачета (только для ADMIN_IDS)."""
+    if not _admin_only(update):
+        await update.message.reply_text(not_admin_text(update))
+        return
+    args = context.args or []
+    dur = parse_term(args[0]) if args else 0
+    count = args[1] if len(args) > 1 else "1"
+    if dur is None or not count.isdigit() or not 1 <= int(count) <= 30:
+        await update.message.reply_text("Формат: /dzkey [срок] [кол-во от 1 до 30]. Примеры: /dzkey, /dzkey 7d, /dzkey 0 10")
+        return
+    keys = [create_key(1, dur, "dz") for _ in range(int(count))]
+    await update.message.reply_text(
+        f"📝 Ключи дифзачета: {count}, доступ: {dur_label(dur)}. Каждый одноразовый.\n\n"
+        + "\n".join(f"`{fmt_key(k)}`" for k in keys), parse_mode="Markdown")
+
+
+def dz_list_text() -> str:
+    rows = [f"{u} — {DATA['stats']['users'].get(u, {}).get('name') or 'без имени'}: {until_label(a['until'])}"
+            for u, a in DATA["dz"].items() if has_dz_access(int(u))]
+    return ("📝 Доступ к дифзачету:\n" + ("\n".join(rows) or "пока никого") + "\n\n/dzoff id - забрать")[:4000]
+
+
+async def dz_admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/dzlist - у кого есть доступ, /dzoff id - забрать (только для ADMIN_IDS)."""
+    if not _admin_only(update):
+        await update.message.reply_text(not_admin_text(update))
+        return
+    if update.message.text.lower().startswith("/dzlist"):
+        await update.message.reply_text(dz_list_text())
+        return
+    args = context.args or []
+    if not args or DATA["dz"].pop(args[0], None) is None:
+        await update.message.reply_text("Напиши id того, у кого есть доступ: /dzoff 123456789 (список: /dzlist)")
+        return
+    save_data()
+    await update.message.reply_text(f"🚫 Доступ к дифзачету у {args[0]} забран.")
+
+
 async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Пока включена проверка, без ключа бот ничего не делает (кроме приёма самого ключа)."""
     user = update.effective_user
@@ -1347,6 +1497,8 @@ async def access_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     acc, uid, msg = DATA["access"], user.id, update.message
     if has_access(uid):
+        if await try_dz_key(msg, uid):
+            raise ApplicationHandlerStop
         # продление: человек с доступом прислал новый ключ
         if acc["required"] and uid not in ADMIN_IDS and msg and msg.text:
             raw = msg.text.strip()
@@ -1708,7 +1860,7 @@ async def antispam(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ---------- Весёлые фразы под ответами ----------
-# Показываются только в ответах на кнопки «Замены», «Есть ли замены?» и «Пары завтра»
+# Показываются только в ответах на кнопки «Замены» и «Пары завтра»
 # (в авто-уведомления и утреннее расписание не добавляются). Свои фразы можно дописывать в списки.
 
 FUN = {
@@ -1826,53 +1978,6 @@ FUN = {
         "Файла нет. Давай посмотрим на ситуацию философски 🧘",
         "Секунду-другую (ну, или пару часов) — и замены появятся ⏳",
         "Рано ещё нервничать, замены не выложены 😌",
-    ],
-    # «Есть ли замены?»: файл выложен
-    "posted": [
-        "Бегом смотреть — жми «⚡ Быстро» → «Замены» 🏃",
-        "Файл уже тут, осталось только прочитать 📄",
-        "Свежие замены, ещё тёплые 🔥",
-        "Есть что почитать на ночь 📖",
-        "Новости с фронта расписания: файл выложен 📰",
-        "Не тяни, жми «⚡ Быстро» → «Замены» 👇",
-        "Выложили! Расписание больше не загадка 🔎",
-        "Ну что, посмотрим, кому повезло? 🎲",
-        "Интрига: есть изменения или нет? Узнаем, нажав «⚡ Быстро» → «Замены» 🕵️",
-        "Файл на месте. Дальше — дело техники 🛠",
-        "Файл появился. Читай — и спи спокойно 😴",
-        "Кто предупреждён, тот не опоздал ⏰",
-        "Всё выложено, осталось только набраться смелости 😄",
-        "Информация готова, ты тоже готов? 🫡",
-        "Файл ждёт, как невыученный билет 🎫",
-        "Самое время узнать, что там 👀",
-        "Файл выложен — самое время всё узнать 🔍",
-        "Замены на месте, можно смотреть 👇",
-        "Ничего не пропустишь, если заглянешь сейчас 👀",
-        "Время истины пришло: жми «⚡ Быстро» → «Замены» ⚖️",
-        "Есть файл, есть повод проверить 🙌",
-    ],
-    # «Есть ли замены?»: файла нет
-    "notposted_check": [
-        "Пока тишина 🤫",
-        "Ждём, не нервничаем ⏳",
-        "Замены ещё не появились. Расписание держится 💪",
-        "Преподаватели ещё думают 🤔",
-        "Пока нет. Но я смотрю, ага 👀",
-        "Файла нет — значит, пока всё стабильно (или просто не успели) 😏",
-        "Выложат — скажу. Включи уведомления («⚙️ Другое» → «🔔 Уведомления»), чтобы не проверять самому",
-        "Свежих замен нет. Можно выдохнуть… пока 😮‍💨",
-        "Пусто. Загляни чуть позже ⏰",
-        "Файл в пути, как почта в понедельник 🐌",
-        "Не жми каждую минуту, я сам сообщу, если включены уведомления 😅",
-        "Пока ничего нет, но ты держись 🫶",
-        "Нет новостей — это тоже новости 📰",
-        "Тихо, как перед звонком на первую пару 🔔",
-        "Замены ещё не выложены. Чайку? ☕",
-        "Пока ничего нового, продолжаем ждать 🕰",
-        "Нет файла — нет вопросов 😄",
-        "Информации пока нет, но паники тоже нет 🧘",
-        "Бывает, что замены выкладывают поздно, будь терпелив 🌙",
-        "Всё ещё пусто. Но надежда умирает последней 🌱",
     ],
     # «Пары завтра»: без замен
     "sched_plain": [
@@ -2245,22 +2350,6 @@ def next_workday(today: date) -> date:
     if d.weekday() == 6:
         d += timedelta(days=1)
     return d
-
-
-async def check_changes(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    day = next_workday(datetime.now(TZ).date())
-    title = f"{DAYS[day.weekday()]} {day:%d.%m.%Y}"
-    try:
-        item = await asyncio.to_thread(find_pdf, day)
-    except Exception:  # noqa: BLE001
-        log.exception("ошибка проверки")
-        await update.message.reply_text("Не удалось проверить Яндекс Диск. Попробуйте позже.", reply_markup=KEYBOARD)
-        return
-    if item is None and manual_changes(day) is None:
-        text = f"❌ Замен на {title} пока нет.\n\n" + fun("notposted_check", day)
-    else:
-        text = f"✅ Замены на {title} уже выложены. Нажмите «⚡ Быстро» → «Замены», чтобы посмотреть.\n\n" + fun("posted", day)
-    await update.message.reply_text(text, reply_markup=KEYBOARD)
 
 
 async def zameny(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3403,8 +3492,8 @@ def classify(text):
         return "старт"
     if t.startswith("/"):
         return "команда"
-    if re.match(r"есть ли замен", t):
-        return "есть ли замены"
+    if re.match(r"\W*дифзач", t):
+        return "дифзачет"
     if t.startswith("пары"):
         return "пары"
     if t.startswith(("замен", "debug")):
@@ -3582,6 +3671,8 @@ def not_admin_text(update: Update) -> str:
 
 def key_card(key: str) -> str:
     k = DATA["access"]["keys"][key]
+    if k.get("kind") == "dz":
+        return f"📝 Ключ дифзачета: `{fmt_key(key)}`\nДоступ: {dur_label(k['dur'])}\nОдноразовый: одна активация."
     if k.get("kind") == "unban":
         return (f"🔓 Ключ разбана: `{fmt_key(key)}`\nСнимает бан или блокировку за спам. "
                 "Одноразовый: одна активация.")
@@ -3598,6 +3689,8 @@ def keys_text() -> str:
         mark = "☑️" if key_state(k) == "used" else "✅"
         who = f", ввёл {k['users'][0]}" if k["users"] else ""
         what = "ключ разбана" if k.get("kind") == "unban" else f"доступ {dur_label(k['dur'])}"
+        if k.get("kind") == "dz":
+            what = f"дифзачет {dur_label(k['dur'])}"
         lines.append(f"{mark} {fmt_key(key)} — {what}{who}")
     if not acc["keys"]:
         lines.append("Ключей нет. Создать: /key или /admin")
@@ -3904,6 +3997,9 @@ ADMIN_HELP = """📋 Команды администратора
 /unbankey [кол-во], /grantall срок [notify]
 /access on|off - проверка ключа
 
+📝 Дифзачет
+/dzkey [срок] [кол-во] - ключи, /dzlist, /dzoff id
+
 🔔 Замены и напоминания
 /broadcast on|off - рассылка замен
 /zapoi дата - отдых бота, /zapoi off
@@ -3924,6 +4020,8 @@ def admin_markup() -> InlineKeyboardMarkup:
         [B("🔑 На 1 день", callback_data="adm:key:1d"), B("🔑 На 7 дней", callback_data="adm:key:7d")],
         [B("🔑 На 30 дней", callback_data="adm:key:30d"), B("🔑 Навсегда", callback_data="adm:key:0")],
         [B("🔓 Ключ разбана", callback_data="adm:unban")],
+        [B("📝 Дифзачет: 7 дней", callback_data="adm:dzkey:7d"), B("📝 Дифзачет: навсегда", callback_data="adm:dzkey:0")],
+        [B("📝 Кто с дифзачетом", callback_data="adm:dzlist")],
         [B("🎁 Выдать доступ всем", callback_data="adm:ga")],
         [B("📋 Ключи", callback_data="adm:keys"), B("👥 Пользователи", callback_data="adm:users")],
         [B("🔓 Выключить проверку ключа" if on else "🔒 Включить проверку ключа", callback_data="adm:toggle")],
@@ -3972,6 +4070,12 @@ async def admin_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         dur = parse_term(action[4:])
         if dur is not None:
             await context.bot.send_message(chat_id, key_card(create_key(1, dur)), parse_mode="Markdown")
+    elif action.startswith("dzkey:"):
+        dur = parse_term(action[6:])
+        if dur is not None:
+            await context.bot.send_message(chat_id, key_card(create_key(1, dur, "dz")), parse_mode="Markdown")
+    elif action == "dzlist":
+        await context.bot.send_message(chat_id, dz_list_text())
     elif action == "unban":
         await context.bot.send_message(chat_id, key_card(create_key(1, 0, "unban")), parse_mode="Markdown")
     elif action == "keys":
@@ -4187,7 +4291,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     DATA["kb"][str(update.effective_user.id)] = KB_VERSION  # /start и так присылает актуальные кнопки
     set_sub(update.effective_chat.id, True)
     await update.message.reply_text(
-        "«Есть ли замены?» — выложены ли замены на завтра. "
+        f"«{DZ_BUTTON}» — тест по УиСПИ (нужен ключ). "
         "«⚡ Быстро» — замены, пары на завтра и пары на сегодня.\n"
         "«⚙️ Другое» — расписание на любой день недели (Пн–Сб, там же можно глянуть замены), настройки уведомлений и помощь.\n"
         "Можно уточнять день: «Пары пятница», «Пары пн», «Замены 05.10», «Пары послезавтра».\n\n"
@@ -5279,6 +5383,7 @@ async def serve_with_chess(app):
     web_app.router.add_post("/" + BOT_TOKEN, telegram_webhook)
     web_app.router.add_get("/", root)
     chess_web.register(web_app, chess, os.path.join(os.path.dirname(os.path.abspath(__file__)), "chess_app.html"))
+    register_dz(web_app)
     if PVZ_DIR:
         def pvz_load(uid):
             return DATA["pvz"].get(str(uid))
@@ -5340,6 +5445,9 @@ def main():
     app.add_handler(CommandHandler(["zapoi", "rest"], rest_cmd))
     app.add_handler(CommandHandler(["zamoff", "zamon", "zamlist"], nozam_cmd))
     app.add_handler(CommandHandler("key", key_cmd))
+    app.add_handler(CommandHandler("dzkey", dzkey_cmd))
+    app.add_handler(CommandHandler(["dzlist", "dzoff"], dz_admin_cmd))
+    app.add_handler(CommandHandler("dz", dz_button))
     app.add_handler(CommandHandler("keys", keys_cmd))
     app.add_handler(CommandHandler(["grantall", "giveall"], grantall_cmd))
     app.add_handler(CommandHandler("unbankey", unbankey_cmd))
@@ -5374,7 +5482,7 @@ def main():
     app.add_handler(CommandHandler("games", games_button))
     app.add_handler(MessageHandler(filters.Regex(r"(?i)^\s*(🔔\s*)?уведомлен"), toggle_sub))
     app.add_handler(MessageHandler(filters.Regex(r"^\s*\d{1,2}(\s*[:.\-]\s*\d{2})?\s*$") & _AwaitTime(), time_input))  # время текстом
-    app.add_handler(MessageHandler(filters.Regex(r"(?i)^\s*есть ли замен"), check_changes))
+    app.add_handler(MessageHandler(filters.Regex(r"(?i)^\W*дифзач[её]т\W*$"), dz_button))  # кнопка «📝 Дифзачет»
     app.add_handler(MessageHandler(filters.Regex(r"(?i)^\s*пары"), lessons_day))
     app.add_handler(MessageHandler(filters.Regex(r"(?i)^\s*(📅\s*)?расписан"), schedule_button))
     app.add_handler(CallbackQueryHandler(schedule_cb, pattern=r"^sch:"))
