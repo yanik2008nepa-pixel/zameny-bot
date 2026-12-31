@@ -1176,7 +1176,12 @@ def has_access(uid: int) -> bool:
 
 def has_dz_access(uid: int) -> bool:
     """Доступ к дифзачету: админы всегда, остальные только после ввода ключа дифзачета."""
-    if uid in ADMIN_IDS or DATA["dz_open"]:
+    return DATA["dz_open"] or has_dz_key(uid)
+
+
+def has_dz_key(uid: int) -> bool:
+    """Настоящий тест: админы и те, у кого действует ключ дифзачета."""
+    if uid in ADMIN_IDS:
         return True
     a = DATA["dz"].get(str(uid))
     return bool(a) and (not a["until"] or time.time() < a["until"])
@@ -1400,6 +1405,23 @@ async def try_dz_key(msg, uid: int) -> bool:
     return True
 
 
+# Что видят при открытом доступе люди без ключа: вместо теста - картинка.
+# Если рядом с bot.py лежит dz_photo.jpg, берётся он, иначе фото по ссылке.
+DZ_PHOTO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dz_photo.jpg")
+DZ_PHOTO_URL = "https://commons.wikimedia.org/wiki/Special:FilePath/Zebra_2013_10_06_1274.jpg?width=1000"
+
+
+def dz_photo_page() -> str:
+    src = DZ_PHOTO_URL
+    if os.path.isfile(DZ_PHOTO_FILE):
+        with open(DZ_PHOTO_FILE, "rb") as f:
+            src = "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+    return ('<!doctype html><html lang="ru"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Дифзачет</title></head>'
+            '<body style="margin:0;background:#000;min-height:100vh;display:flex;align-items:center;'
+            f'justify-content:center"><img src="{src}" alt="" style="max-width:100%;max-height:100vh"></body></html>')
+
+
 def dz_url() -> str:
     ext = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
     return ext + "/dz" if ext and not CHESS_IMPORT_ERROR else ""
@@ -1412,6 +1434,13 @@ async def dz_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not has_dz_access(uid):
         _dz_wait[uid] = time.time() + 600
         await msg.reply_text(DZ_ERROR, reply_markup=KEYBOARD)
+        return
+    if not dz_url() and not has_dz_key(uid):  # веб-сервера нет: вместо файла теста шлём фото
+        if os.path.isfile(DZ_PHOTO_FILE):
+            with open(DZ_PHOTO_FILE, "rb") as f:
+                await msg.reply_photo(f, reply_markup=KEYBOARD)
+        else:
+            await msg.reply_photo(DZ_PHOTO_URL, reply_markup=KEYBOARD)
         return
     if not os.path.isfile(DZ_FILE):
         await msg.reply_text("Файл теста не найден на сервере (dz_test.html).", reply_markup=KEYBOARD)
@@ -1450,6 +1479,9 @@ def register_dz(web_app):
         uid = int(user["id"])
         if is_banned(uid) or not has_access(uid) or not has_dz_access(uid):
             return aio_web.Response(status=403, text="Ошибка 513: нет доступа к дифзачету.")
+        if not has_dz_key(uid):
+            return aio_web.Response(text=dz_photo_page(), content_type="text/html",
+                                    headers={"Cache-Control": "no-store"})
         return aio_web.FileResponse(DZ_FILE, headers={"Cache-Control": "no-store"})
 
     web_app.router.add_get("/dz", loader)
@@ -1476,7 +1508,8 @@ async def dzkey_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def set_dz_open(on: bool) -> str:
     DATA["dz_open"] = on
     save_data()
-    return ("🔓 Дифзачет открыт для всех: ключ не нужен. Закрыть: /dzopen off" if on else
+    return ("🔓 Дифзачет открыт: ключ не спрашивается. Тест видят админы и те, у кого есть ключ, остальные - картинку. "
+            "Закрыть: /dzopen off" if on else
             "🔒 Дифзачет снова по ключу. У кого ключ уже введён, доступ сохранился.")
 
 
