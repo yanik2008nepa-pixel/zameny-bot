@@ -62,7 +62,7 @@ summary{cursor:pointer}td p{margin:8px 0 0}
 </style></head><body>
 <header><div class="wrap"><div class="warn">⚠ ПРАВИЛЬНОСТЬ НЕ ГАРАНТИРУЕТСЯ</div></div></header>
 <main>
-<section id="menu" class="card"><h2>С чего начнём?</h2><p class="muted">Варианты из Word сохранены в исходном порядке. Составленные варианты отмечены отдельно.</p>
+<section id="menu" class="card"><h2>С чего начнём?</h2><p class="muted">Варианты ответов каждый раз перемешиваются.</p>
 <div class="modes">
 <button class="mode big" data-m="all"><b>Весь тест</b><small>все 70 по порядку</small></button>
 <button class="mode big" data-m="exam"><b>Дифзачёт</b><small>случайные 20 вопросов</small></button>
@@ -112,7 +112,7 @@ function book(){
  }).join('')||'<p>Ничего не найдено</p>'
 }
 $('#find').oninput=book;
-function start(ids,exam=false){isExam=exam;list=ids.map(i=>{const q=Q[i];return{q,n:i+1,order:q.pairs?(q.own?shuffle(q.pairs.map(p=>p[1])):q.pairs.map(p=>p[1])):(q.own?shuffle([...q.c,...shuffle(q.a.map((_,k)=>k).filter(k=>!q.c.includes(k))).slice(0,3)]):q.a.map((_,k)=>k)),pick:q.pairs?q.pairs.map(()=>''):[],done:false,ok:false}});cur=0;show('play');render()}
+function start(ids,exam=false){isExam=exam;list=ids.map(i=>{let q=Q[i];if(q.pairs&&!q.pairs.every(p=>/^\d$/.test(p[0])))q={...q,pairs:shuffle(q.pairs)};const keys=q.pairs?[]:q.own?[...q.c,...shuffle(q.a.map((_,k)=>k).filter(k=>!q.c.includes(k))).slice(0,3)]:q.a.map((_,k)=>k);return{q,n:i+1,order:q.pairs?shuffle(q.pairs.map(p=>p[1])):shuffle(keys),pick:q.pairs?q.pairs.map(()=>''):[],done:false,ok:false}});cur=0;show('play');render()}
 function show(id){['menu','play','final','book'].forEach(x=>$('#'+x).classList.toggle('hide',x!==id))}
 function isOk(it){const q=it.q;if(q.pairs)return q.pairs.every((p,i)=>it.pick[i]===p[1]);if(q.accept)return q.accept.includes(it.pick[0]);return it.pick.length===q.c.length&&it.pick.every(x=>q.c.includes(x))}
 function render(){
