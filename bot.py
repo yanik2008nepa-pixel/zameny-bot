@@ -10,6 +10,7 @@
                       (по умолчанию 20:00): у обоих расписаний вкл/выкл и своё время
   /stats            - статистика (только для ADMIN_IDS)
   /send текст       - рассылка всем подписчикам (только для ADMIN_IDS)
+  /sendall текст    - рассылка всем, кто пользовался ботом (только для ADMIN_IDS)
   /msg id текст     - личное сообщение одному пользователю (только для ADMIN_IDS)
   /ban id [срок]    - заблокировать пользователя, срок: 30m, 12h, 7d (без срока - навсегда)
   /unban id         - разблокировать
@@ -1367,6 +1368,9 @@ async def nozam_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ---------- Дифзачет: тест по отдельному ключу ----------
 
 DZ_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dz_test.html")
+DZ_NOTE = ("📝 Дифзачет по УиСПИ.\n\n"
+           "⚠️ Это примерный дифзачет, а не точный: вопросы и ответы на настоящем могут отличаться. "
+           "Правильность не гарантируется.")
 DZ_ERROR = ("❌ Ошибка 513\n\nНет ключа доступа к дифзачету. "
             "Отправь ключ сообщением (вид XXXX-XXXX).")
 _dz_wait = {}  # user_id -> до какого времени ждём ключ после нажатия кнопки
@@ -1413,12 +1417,12 @@ async def dz_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("Файл теста не найден на сервере (dz_test.html).", reply_markup=KEYBOARD)
         return
     if dz_url():
-        await msg.reply_text("📝 Дифзачет по УиСПИ. Нажми кнопку ниже.", reply_markup=InlineKeyboardMarkup(
+        await msg.reply_text(f"{DZ_NOTE}\n\nНажми кнопку ниже, чтобы открыть.", reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("📝 Открыть тест", web_app=WebAppInfo(url=dz_url()))]]))
     else:  # веб-сервера нет: отдаём файлом без права пересылки
         with open(DZ_FILE, "rb") as f:
             await msg.reply_document(f, filename="dz_test.html", protect_content=True,
-                                     caption="📝 Дифзачет. Открой файл в браузере.")
+                                     caption=f"{DZ_NOTE}\n\nОткрой файл в браузере.")
 
 
 # Пустая страница-загрузчик: сам тест сервер отдаёт только после проверки подписи Telegram и ключа
@@ -3597,6 +3601,35 @@ async def send_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"✅ Готово. Подписчиков сейчас: {len(all_subscribers())} (из {n}).", reply_markup=KEYBOARD)
 
 
+async def sendall_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/sendall текст - рассылка всем, кто пользовался ботом (только для ADMIN_IDS)."""
+    if update.effective_user.id not in ADMIN_IDS:
+        await update.message.reply_text(not_admin_text(update))
+        return
+    parts = re.split(r"\s+", update.message.text.strip(), maxsplit=1)
+    text = parts[1].strip() if len(parts) > 1 else ""
+    if not text:
+        await update.message.reply_text("Напиши текст после команды, например:\n/sendall Завтра пары в 9:00",
+                                        reply_markup=KEYBOARD)
+        return
+    ids = [i for i in known_users() if not is_banned(i) and has_access(i)]
+    await update.message.reply_text(f"Отправляю {len(ids)} пользователям…")
+    subs = set(DATA["subs"])
+    sent = 0
+    for cid in ids:
+        try:
+            await context.bot.send_message(cid, f"📢 Сообщение от администратора:\n\n{text}"[:4000],
+                                           reply_markup=KEYBOARD)
+            sent += 1
+        except (Forbidden, BadRequest):  # бота заблокировали / чата нет
+            if cid in subs:
+                set_sub(cid, False)
+        except Exception:  # noqa: BLE001
+            log.exception("sendall: не удалось отправить %s", cid)
+        await asyncio.sleep(0.05)
+    await update.message.reply_text(f"✅ Готово. Доставлено: {sent} из {len(ids)}.", reply_markup=KEYBOARD)
+
+
 async def msg_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/msg id текст - личное сообщение одному пользователю (только для ADMIN_IDS)."""
     if update.effective_user.id not in ADMIN_IDS:
@@ -4007,6 +4040,7 @@ ADMIN_HELP = """📋 Команды администратора
 /users - все пользователи (/users no - без доступа)
 /msg id текст - личное сообщение
 /send текст - рассылка подписчикам
+/sendall текст - рассылка всем пользователям
 /stats - статистика
 
 🔒 Запреты
@@ -5470,6 +5504,7 @@ def main():
     app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(CommandHandler("myid", myid))
     app.add_handler(CommandHandler("send", send_cmd))
+    app.add_handler(CommandHandler("sendall", sendall_cmd))
     app.add_handler(CommandHandler("msg", msg_cmd))
     app.add_handler(CommandHandler("ban", ban_cmd))
     app.add_handler(CommandHandler("unban", unban_cmd))
