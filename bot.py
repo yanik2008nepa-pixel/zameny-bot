@@ -1400,21 +1400,48 @@ async def try_dz_key(msg, uid: int) -> bool:
     return True
 
 
-# Что видят при закрытом дифзачете люди без ключа: вместо теста - картинка.
-# Если рядом с bot.py лежит dz_photo.jpg, берётся он, иначе фото по ссылке.
-DZ_PHOTO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dz_photo.jpg")
-DZ_PHOTO_URL = "https://commons.wikimedia.org/wiki/Special:FilePath/Zebra_2013_10_06_1274.jpg?width=1000"
+# При закрытом дифзачете люди без ключа получают тест с окном-предупреждением через каждые 1-5 ответов
+DZ_ADS = r"""<style>
+#ad{position:fixed;inset:0;z-index:99;background:#000c;display:flex;align-items:center;justify-content:center;padding:16px}
+#adbox{position:relative;width:100%;max-width:340px;height:360px;overflow:hidden;background:#fffbe6;color:#222;border:4px dashed #e11d48;border-radius:18px;text-align:center;padding:64px 18px}
+#adbox h3{margin:0 0 12px;font-size:26px;color:#e11d48}#adbox p{margin:0;font-size:17px}
+#adbox button{border:0;font-weight:800;cursor:pointer}
+#adx{position:absolute;top:10px;right:10px;width:42px;height:42px;border-radius:50%;background:#222;color:#fff;font-size:22px}
+.adrow{display:flex;gap:12px;justify-content:center;margin-top:28px}.adrow button{padding:14px 30px;border-radius:12px;background:#222;color:#fff;font-size:18px}
+</style>
+<script>
+(()=>{
+let ov=null;
+function win(title,text,extra){
+ if(!ov){ov=document.createElement('div');ov.id='ad';ov.onclick=e=>e.stopPropagation();document.body.appendChild(ov)}
+ ov.innerHTML='<div id="adbox"><h3>'+title+'</h3><p>'+text+'</p>'+(extra||'')+'</div>';
+ return ov.firstChild}
+// предупреждение: крестик появляется через 3 секунды, иначе окно не закрыть
+function warn(){
+ const box=win('⚠️ Внимание','Это примерный дифзачет: ответы и формулировки на настоящем могут отличаться.<br><br><b>Правильность не гарантируется.</b>');
+ setTimeout(()=>{
+  const x=document.createElement('button');x.id='adx';x.textContent='✕';x.setAttribute('aria-label','Закрыть');
+  x.onclick=()=>{ov.remove();ov=null};box.appendChild(x)},3000)}
+// через случайные 1-5 ответов
+const answer=check,gap=()=>1+(Math.random()*5|0);let left=gap();
+check=function(){answer();if(--left<=0){left=gap();warn()}};
+// без ключа: разделы с ответами закрыты, а после теста нет ни итогов, ни работы над ошибками
+document.addEventListener('click',e=>{if(!e.target.closest('#keys,#qa'))return;e.stopImmediatePropagation();e.preventDefault();
+ const box=win('❌ Ошибка 513','Этот раздел доступен только по ключу.','<div class="adrow"><button id="adclose">Понятно</button></div>');
+ box.querySelector('#adclose').onclick=()=>{ov.remove();ov=null}},true);
+finish=function(){
+ document.getElementById('final').innerHTML='<h2>Тест завершён</h2><p>Итоги и разбор ошибок доступны только по ключу.</p><div class="acts"><button class="btn pri" id="home2">В меню</button></div>';
+ show('final')};
+document.addEventListener('keydown',e=>{if(ov){e.stopImmediatePropagation();e.preventDefault()}},true);
+})();
+</script>
+"""
 
 
-def dz_photo_page() -> str:
-    src = DZ_PHOTO_URL
-    if os.path.isfile(DZ_PHOTO_FILE):
-        with open(DZ_PHOTO_FILE, "rb") as f:
-            src = "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
-    return ('<!doctype html><html lang="ru"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Дифзачет</title></head>'
-            '<body style="margin:0;background:#000;min-height:100vh;display:flex;align-items:center;'
-            f'justify-content:center"><img src="{src}" alt="" style="max-width:100%;max-height:100vh"></body></html>')
+def dz_ads_page() -> str:
+    with open(DZ_FILE, encoding="utf-8") as f:
+        head, tag, tail = f.read().rpartition("</body>")
+    return head + DZ_ADS + tag + tail
 
 
 def dz_url() -> str:
@@ -1426,13 +1453,6 @@ async def dz_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Кнопка «📝 Дифзачет» или /dz."""
     uid, msg = update.effective_user.id, update.message
     AWAIT_TIME.pop(update.effective_chat.id, None)
-    if not dz_url() and not has_dz_access(uid):  # веб-сервера нет: вместо файла теста шлём фото
-        if os.path.isfile(DZ_PHOTO_FILE):
-            with open(DZ_PHOTO_FILE, "rb") as f:
-                await msg.reply_photo(f, reply_markup=KEYBOARD)
-        else:
-            await msg.reply_photo(DZ_PHOTO_URL, reply_markup=KEYBOARD)
-        return
     if not os.path.isfile(DZ_FILE):
         await msg.reply_text("Файл теста не найден на сервере (dz_test.html).", reply_markup=KEYBOARD)
         return
@@ -1440,9 +1460,13 @@ async def dz_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text(f"{DZ_NOTE}\n\nНажми кнопку ниже, чтобы открыть.", reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("📝 Открыть тест", web_app=WebAppInfo(url=dz_url()))]]))
     else:  # веб-сервера нет: отдаём файлом без права пересылки
-        with open(DZ_FILE, "rb") as f:
-            await msg.reply_document(f, filename="dz_test.html", protect_content=True,
-                                     caption=f"{DZ_NOTE}\n\nОткрой файл в браузере.")
+        if has_dz_access(uid):
+            with open(DZ_FILE, "rb") as f:
+                data = f.read()
+        else:
+            data = dz_ads_page().encode("utf-8")
+        await msg.reply_document(data, filename="dz_test.html", protect_content=True,
+                                 caption=f"{DZ_NOTE}\n\nОткрой файл в браузере.")
 
 
 # Пустая страница-загрузчик: сам тест сервер отдаёт только после проверки подписи Telegram и ключа
@@ -1471,7 +1495,7 @@ def register_dz(web_app):
         if is_banned(uid) or not has_access(uid):
             return aio_web.Response(status=403, text="Ошибка 513: нет доступа к дифзачету.")
         if not has_dz_access(uid):
-            return aio_web.Response(text=dz_photo_page(), content_type="text/html",
+            return aio_web.Response(text=dz_ads_page(), content_type="text/html",
                                     headers={"Cache-Control": "no-store"})
         return aio_web.FileResponse(DZ_FILE, headers={"Cache-Control": "no-store"})
 
